@@ -53,9 +53,10 @@ class MusicLibraryViewModel : ViewModel(), KoinComponent {
     audioPreferences.musicTabOrder.changes(),
     audioPreferences.enabledMusicTabs.changes(),
   ) { orderList, enabledSet ->
-    val tabMap = MusicTab.entries.associateBy { it.name }
+    val tabMap = MusicTab.entries.associateBy { it.name } + ("ALL_MUSIC" to MusicTab.SONGS)
+    val normalizedEnabled = enabledSet.map { if (it == "ALL_MUSIC") MusicTab.SONGS.name else it }.toSet()
     val orderedTabs = (orderList.mapNotNull { tabMap[it] } + (MusicTab.entries - orderList.mapNotNull { tabMap[it] }.toSet())).distinct()
-    val filtered = orderedTabs.filter { it.name in enabledSet }
+    val filtered = orderedTabs.filter { it.name in normalizedEnabled }
     if (filtered.isEmpty()) listOf(MusicTab.SONGS) else filtered
   }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MusicTab.entries.toList())
 
@@ -402,7 +403,7 @@ class MusicLibraryViewModel : ViewModel(), KoinComponent {
       putExtra("is_audio", true)
       putExtra("title", song.title)
     }
-    context.startActivity(intent)
+    MediaUtils.startPlayerActivity(context, intent, isAudio = true)
   }
 
   fun playAllSongs(context: Context, songsToPlay: List<MusicSong>, shuffle: Boolean = false) {
@@ -450,7 +451,7 @@ class MusicLibraryViewModel : ViewModel(), KoinComponent {
       putExtra("is_audio", true)
       putExtra("title", firstSong.title)
     }
-    context.startActivity(intent)
+    MediaUtils.startPlayerActivity(context, intent, isAudio = true)
   }
 
   fun createPlaylist(name: String) {
@@ -465,6 +466,53 @@ class MusicLibraryViewModel : ViewModel(), KoinComponent {
     if (playlist.name.equals(PlaylistRepository.FAVORITES_PLAYLIST_NAME, ignoreCase = true)) return
     viewModelScope.launch {
       playlistRepository.deletePlaylist(playlist)
+    }
+  }
+
+  fun importPlaylists(
+    context: Context,
+    uri: android.net.Uri,
+    onResult: (Result<AudioPlaylistImportResult>) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val result = AudioPlaylistTransfer.importFromUri(
+        context = context,
+        uri = uri,
+        allSongs = songs.value,
+        playlistRepository = playlistRepository,
+      )
+      onResult(result)
+    }
+  }
+
+  fun exportAllPlaylistsJson(
+    context: Context,
+    uri: android.net.Uri,
+    onResult: (Result<Int>) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val currentPlaylists = playlists.value
+      val playlistsWithItems = currentPlaylists.map { playlist ->
+        playlist.name to playlistRepository.getPlaylistItems(playlist.id)
+      }
+      val jsonContent = AudioPlaylistTransfer.buildJsonExport(playlistsWithItems)
+      val writeResult = AudioPlaylistTransfer.writeTextToUri(context, uri, jsonContent)
+      onResult(writeResult.map { currentPlaylists.size })
+    }
+  }
+
+  fun exportPlaylistM3u(
+    context: Context,
+    playlist: PlaylistEntity,
+    uri: android.net.Uri,
+    onResult: (Result<Int>) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val items = playlistRepository.getPlaylistItems(playlist.id)
+      val songsByPath = songs.value.associateBy { it.path }
+      val m3uContent = AudioPlaylistTransfer.buildM3uExport(items, songsByPath)
+      val writeResult = AudioPlaylistTransfer.writeTextToUri(context, uri, m3uContent)
+      onResult(writeResult.map { items.size })
     }
   }
 

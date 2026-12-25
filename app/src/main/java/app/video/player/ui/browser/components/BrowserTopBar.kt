@@ -9,6 +9,7 @@
 
 package app.video.player.ui.browser.components
 
+import android.os.Build
 import app.video.player.ui.components.AppToast as Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -23,15 +24,23 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.layout.ContentScale
 import app.video.player.ui.browser.profile.rememberProfileAvatar
 import app.video.player.presentation.components.AppDropdownMenu as DropdownMenu
@@ -45,8 +54,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarColors
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import app.video.player.ui.background.SeasonalEvent
 import app.video.player.ui.background.rememberSeasonalEvent
 import androidx.compose.runtime.getValue
@@ -59,16 +72,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -79,16 +99,37 @@ import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.sp
 import app.video.player.R
+import app.video.player.ui.components.AppTooltipIconButton
 import app.video.player.preferences.AppearancePreferences
 import app.video.player.preferences.preference.collectAsState
 import app.video.player.ui.icons.Icon
 import app.video.player.ui.icons.Icons
+import app.video.player.presentation.components.captureLiquidGlassBackdrop
+import app.video.player.presentation.components.rememberLiquidGlassBackdrop
+import app.video.player.presentation.components.rememberSceneGlassBackdrop
 import app.video.player.ui.liquidglass.appGlassSurface
+import app.video.player.ui.liquidglass.drawShapeTint
 import app.video.player.ui.liquidglass.liquidGlassActive
+import app.video.player.ui.liquidglass.liquidGlassEffects
+import app.video.player.ui.liquidglass.rememberLiquidGlassSettings
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
+import com.kyant.shapes.Capsule
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import app.video.player.ui.player.controls.components.tvFocusHighlight
 import app.video.player.ui.theme.DarkMode
 import app.video.player.ui.theme.AppMotion
@@ -112,12 +153,15 @@ private fun SeasonalTitleIcon(event: SeasonalEvent, modifier: Modifier = Modifie
   DisposableEffect(toast) {
     onDispose { toast.cancel() }
   }
-  IconButton(
+  AppTooltipIconButton(
+    tooltipTitle = greeting,
+    tooltipDescription = "Tap to view seasonal greeting",
     onClick = {
       toast.setText(greeting)
       toast.withIcon(event.icon)
       toast.show()
     },
+    anchorPosition = TooltipAnchorPosition.Below,
     modifier = modifier.size(32.dp).browserTopBarFocus().semantics { contentDescription = greeting },
   ) {
     Text(
@@ -140,9 +184,13 @@ fun BrowserTopBarActionButton(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   tint: Color = MaterialTheme.colorScheme.secondary.onWallpaper(),
+  tooltipDescription: String? = null,
 ) {
-  IconButton(
+  AppTooltipIconButton(
+    tooltipTitle = contentDescription ?: "",
+    tooltipDescription = tooltipDescription,
     onClick = onClick,
+    anchorPosition = TooltipAnchorPosition.Below,
     modifier = modifier.padding(horizontal = 2.dp).browserTopBarFocus(),
   ) {
     Icon(
@@ -169,7 +217,6 @@ fun BrowserTopBar(
   onBackClick: (() -> Unit)? = null,
   onSortClick: (() -> Unit)? = null,
   onSearchClick: (() -> Unit)? = null,
-  onRequestClick: (() -> Unit)? = null,
   onSettingsClick: (() -> Unit)? = null,
   onDeleteClick: (() -> Unit)? = null,
   onRenameClick: (() -> Unit)? = null,
@@ -194,6 +241,7 @@ fun BrowserTopBar(
   forceHeadlineSmall: Boolean = false,
   showBetaBadge: Boolean = false,
   customTitle: (@Composable () -> Unit)? = null,
+  subCategoryContent: (@Composable () -> Unit)? = null,
 ) {
   val reducedMotion = AppMotion.shouldReduceMotion()
   val haptics = rememberAppHaptics()
@@ -255,7 +303,6 @@ fun BrowserTopBar(
         onBackClick = onBackClick,
         onSortClick = onSortClick,
         onSearchClick = onSearchClick,
-        onRequestClick = onRequestClick,
         onSettingsClick = onSettingsClick,
         preSearchActions = preSearchActions,
         postSearchActions = postSearchActions,
@@ -268,7 +315,332 @@ fun BrowserTopBar(
         forceHeadlineSmall = forceHeadlineSmall,
         showBetaBadge = showBetaBadge,
         customTitle = customTitle,
+        subCategoryContent = subCategoryContent,
       )
+    }
+  }
+}
+
+/**
+ * CompositionLocals wiring real Haze / Liquid Glass backdrop blur and top scroll clearance
+ * between a browser [Scaffold] body and [BrowserTopBar].
+ */
+val LocalBrowserTopBarHazeState = compositionLocalOf<HazeState?> { null }
+val LocalBrowserTopBarKyantBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+val LocalBrowserTopBarContentPadding = compositionLocalOf { 0.dp }
+
+/** Strips top padding from [Scaffold] insets so lists scroll underneath [BrowserTopBar] while preserving side/bottom insets. */
+@Composable
+fun PaddingValues.withoutTop(): PaddingValues {
+  val dir = LocalLayoutDirection.current
+  return PaddingValues(
+    start = calculateStartPadding(dir),
+    top = 0.dp,
+    end = calculateEndPadding(dir),
+    bottom = calculateBottomPadding(),
+  )
+}
+
+/**
+ * Provides a dedicated [HazeState] and [Backdrop] scoped to a screen's scrollable body so
+ * [BrowserTopBar] can blur scrolling content behind it without creating a cyclic RenderNode.
+ */
+@Composable
+fun ProvideBrowserTopBarBackdrop(
+  content: @Composable (sourceModifier: Modifier) -> Unit,
+) {
+  val glassActive = liquidGlassActive()
+  val hazeState = rememberHazeState()
+  val liquidBackdrop = rememberLiquidGlassBackdrop().takeIf { glassActive }
+  val sourceModifier =
+    Modifier
+      .captureLiquidGlassBackdrop(liquidBackdrop)
+      .then(
+        if (!glassActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          Modifier.hazeSource(hazeState)
+        } else {
+          Modifier
+        },
+      )
+  CompositionLocalProvider(
+    LocalBrowserTopBarHazeState provides hazeState,
+    LocalBrowserTopBarKyantBackdrop provides liquidBackdrop,
+  ) {
+    content(sourceModifier)
+  }
+}
+
+/**
+ * Full Navigation Bar style frosted blur surface + curved bottom hairline divider for the browser
+ * top bar, mirroring [BottomNavigationBarStyle.FullDocked] / [NavigationGlassSurface].
+ */
+@Composable
+internal fun Modifier.fullDockedTopBarSurface(
+  bottomCornerRadius: Dp = 24.dp,
+): Modifier {
+  val shape = RoundedCornerShape(
+    topStart = 0.dp,
+    topEnd = 0.dp,
+    bottomStart = bottomCornerRadius,
+    bottomEnd = bottomCornerRadius,
+  )
+  val wallpaperActive = LocalAppWallpaperActive.current
+  val glassActive = liquidGlassActive()
+  val hazeState = LocalBrowserTopBarHazeState.current
+  val kyantBackdrop = LocalBrowserTopBarKyantBackdrop.current
+  val sceneBackdrop = rememberSceneGlassBackdrop(kyantBackdrop)
+  val glassSettings = rememberLiquidGlassSettings()
+  val reducedMotion = AppMotion.shouldReduceMotion()
+  val preferences = koinInject<AppearancePreferences>()
+  val darkMode by preferences.darkMode.collectAsState()
+  val darkTheme = isSystemInDarkTheme()
+  val isDark = when (darkMode) {
+    DarkMode.System -> darkTheme
+    DarkMode.Dark -> true
+    DarkMode.Light -> false
+  }
+  val isAmoledBlack = MaterialTheme.colorScheme.background == Color.Black
+  val navGlowPref by preferences.navigationBarGlow.collectAsState()
+  val primaryColor = MaterialTheme.colorScheme.primary
+
+  val canRealBlur =
+    (glassActive && sceneBackdrop != null) ||
+      (!glassActive && hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+
+  // Translucent frosted glass tint so scrolling content visibly blurs through the top bar,
+  // even over custom wallpapers and AMOLED pure-black mode (matching the bottom FullDocked bar).
+  val frostedTint = when {
+    wallpaperActive -> Color.Black.copy(alpha = if (canRealBlur) 0.24f else 0.42f)
+    isAmoledBlack -> Color(0xFF14171E).copy(alpha = if (canRealBlur) 0.52f else 0.84f)
+    isDark -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealBlur) 0.56f else 0.86f)
+    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealBlur) 0.68f else 0.88f)
+  }
+  val blurFallbackBg = when {
+    wallpaperActive -> Color.Transparent
+    isDark -> Color(0xFF0D0F14).copy(alpha = 0.68f)
+    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f)
+  }
+  val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+  val blurStyle = remember(blurFallbackBg, isTablet) {
+    HazeBlurStyle {
+      blurRadius(if (isTablet) 16.dp else 28.dp)
+      backgroundColor(blurFallbackBg)
+      colorEffects(listOf(HazeColorEffect.tint(Color.Transparent)))
+      noiseFactor(0f)
+    }
+  }
+
+  return this
+    .clip(shape)
+    .then(
+      when {
+        glassActive && sceneBackdrop != null -> {
+          Modifier.drawBackdrop(
+            backdrop = sceneBackdrop,
+            shape = { shape },
+            effects = {
+              liquidGlassEffects(
+                glassSettings,
+                blurRadius = 14.dp.toPx(),
+                refractionHeight = 16.dp.toPx(),
+                refractionAmount = 20.dp.toPx(),
+                vibrant = true,
+                refractionEnabled = !reducedMotion,
+              )
+            },
+            highlight = { glassSettings.highlight(Highlight.Ambient.copy(alpha = 0f)) },
+            shadow = { Shadow(radius = 0.dp, color = Color.Transparent) },
+            onDrawSurface = { drawShapeTint(shape, glassSettings.surfaceColor(frostedTint)) },
+          )
+        }
+        glassActive -> {
+          Modifier.appGlassSurface(
+            shape = shape,
+            containerColor = frostedTint,
+            enabled = true,
+          )
+        }
+        hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+          Modifier
+            .hazeBlur(input = HazeInput.Sources(hazeState), style = blurStyle)
+            .background(frostedTint, shape)
+        }
+        else -> Modifier.background(frostedTint, shape)
+      },
+    )
+    .drawWithCache {
+      if (size.width <= 0f || size.height <= 0f) {
+        return@drawWithCache onDrawWithContent { drawContent() }
+      }
+      val r = bottomCornerRadius.toPx().coerceIn(0f, minOf(size.width / 2f, size.height))
+      val strokeHalf = 0.4.dp.toPx()
+      val hairlineColor = if (isDark || wallpaperActive) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.09f)
+      val bottomEdgePath = Path().apply {
+        if (r > strokeHalf) {
+          moveTo(strokeHalf, size.height - r)
+          arcTo(
+            rect = Rect(strokeHalf, size.height - 2f * r + strokeHalf, 2f * r - strokeHalf, size.height - strokeHalf),
+            startAngleDegrees = 180f,
+            sweepAngleDegrees = -90f,
+            forceMoveTo = false,
+          )
+          lineTo(size.width - r, size.height - strokeHalf)
+          arcTo(
+            rect = Rect(size.width - 2f * r + strokeHalf, size.height - 2f * r + strokeHalf, size.width - strokeHalf, size.height - strokeHalf),
+            startAngleDegrees = 90f,
+            sweepAngleDegrees = -90f,
+            forceMoveTo = false,
+          )
+        } else {
+          moveTo(0f, size.height - strokeHalf)
+          lineTo(size.width, size.height - strokeHalf)
+        }
+      }
+      val hairlineStroke = Stroke(width = 0.8.dp.toPx(), cap = StrokeCap.Round)
+      val glowStroke = if (navGlowPref) Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round) else null
+      val glowBrush =
+        if (navGlowPref) {
+          Brush.horizontalGradient(
+            0.0f to Color.Transparent,
+            0.15f to primaryColor.copy(alpha = 0.10f),
+            0.5f to primaryColor.copy(alpha = 0.24f),
+            0.85f to primaryColor.copy(alpha = 0.10f),
+            1.0f to Color.Transparent,
+          )
+        } else {
+          null
+        }
+      onDrawWithContent {
+        drawContent()
+        drawPath(
+          path = bottomEdgePath,
+          color = hairlineColor,
+          style = hairlineStroke,
+        )
+        if (glowBrush != null && glowStroke != null) {
+          drawPath(
+            path = bottomEdgePath,
+            brush = glowBrush,
+            style = glowStroke,
+          )
+        }
+      }
+    }
+}
+
+/**
+ * Separate floating glass blur / Liquid Glass capsule surface for browser sub-category strips
+ * (Movies, Music, YouTube) rendered below the unified [fullDockedTopBarSurface] top bar.
+ */
+@Composable
+internal fun Modifier.subCategoryGlassSurface(
+  shape: Shape = CircleShape,
+): Modifier {
+  val wallpaperActive = LocalAppWallpaperActive.current
+  val glassActive = liquidGlassActive()
+  val hazeState = LocalBrowserTopBarHazeState.current
+  val kyantBackdrop = LocalBrowserTopBarKyantBackdrop.current
+  val sceneBackdrop = rememberSceneGlassBackdrop(kyantBackdrop)
+  val glassSettings = rememberLiquidGlassSettings()
+  val reducedMotion = AppMotion.shouldReduceMotion()
+  val preferences = koinInject<AppearancePreferences>()
+  val darkMode by preferences.darkMode.collectAsState()
+  val darkTheme = isSystemInDarkTheme()
+  val isDark = when (darkMode) {
+    DarkMode.System -> darkTheme
+    DarkMode.Dark -> true
+    DarkMode.Light -> false
+  }
+  val isAmoledBlack = MaterialTheme.colorScheme.background == Color.Black
+
+  val canRealBlur =
+    (glassActive && sceneBackdrop != null) ||
+      (!glassActive && hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+
+  val frostedTint = when {
+    wallpaperActive -> Color.Black.copy(alpha = if (canRealBlur) 0.24f else 0.42f)
+    isAmoledBlack -> Color(0xFF14171E).copy(alpha = if (canRealBlur) 0.50f else 0.84f)
+    isDark -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealBlur) 0.52f else 0.86f)
+    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealBlur) 0.64f else 0.88f)
+  }
+  val blurFallbackBg = when {
+    wallpaperActive -> Color.Transparent
+    isDark -> Color(0xFF0D0F14).copy(alpha = 0.64f)
+    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.76f)
+  }
+  val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+  val blurStyle = remember(blurFallbackBg, isTablet) {
+    HazeBlurStyle {
+      blurRadius(if (isTablet) 16.dp else 26.dp)
+      backgroundColor(blurFallbackBg)
+      colorEffects(listOf(HazeColorEffect.tint(Color.Transparent)))
+      noiseFactor(0f)
+    }
+  }
+  val hairlineColor =
+    if (isDark || wallpaperActive) {
+      Color.White.copy(alpha = 0.14f)
+    } else {
+      Color.Black.copy(alpha = 0.09f)
+    }
+  val glassShape = remember { Capsule() }
+
+  return when {
+    glassActive && sceneBackdrop != null -> {
+      this.drawBackdrop(
+        backdrop = sceneBackdrop,
+        shape = { glassShape },
+        effects = {
+          liquidGlassEffects(
+            glassSettings,
+            blurRadius = 12.dp.toPx(),
+            refractionHeight = 14.dp.toPx(),
+            refractionAmount = 20.dp.toPx(),
+            vibrant = true,
+            refractionEnabled = !reducedMotion,
+          )
+        },
+        highlight = {
+          glassSettings.highlight(
+            Highlight.Ambient.copy(alpha = if (reducedMotion) 0.28f else 0.52f),
+          )
+        },
+        shadow = {
+          Shadow(
+            radius = 8.dp,
+            color = Color.Black.copy(alpha = 0.16f),
+          )
+        },
+        innerShadow = {
+          InnerShadow(
+            radius = 2.dp,
+            color = Color.White.copy(alpha = 0.14f),
+          )
+        },
+        onDrawSurface = {
+          drawShapeTint(glassShape, glassSettings.surfaceColor(frostedTint))
+        },
+      )
+    }
+    glassActive -> {
+      this.appGlassSurface(
+        shape = shape,
+        containerColor = frostedTint,
+        enabled = true,
+      )
+    }
+    hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+      this
+        .clip(shape)
+        .hazeBlur(input = HazeInput.Sources(hazeState), style = blurStyle)
+        .background(frostedTint, shape)
+        .border(0.8.dp, hairlineColor, shape)
+    }
+    else -> {
+      this
+        .clip(shape)
+        .background(frostedTint, shape)
+        .border(0.8.dp, hairlineColor, shape)
     }
   }
 }
@@ -296,13 +668,14 @@ private fun NormalTopBar(
   forceHeadlineSmall: Boolean = false,
   showBetaBadge: Boolean = false,
   customTitle: (@Composable () -> Unit)? = null,
+  subCategoryContent: (@Composable () -> Unit)? = null,
 ) {
   val preferences = koinInject<AppearancePreferences>()
   val isMainTabPage = app.video.player.ui.browser.LocalIsMainTabPage.current
   val showProfileTab by preferences.showProfileTab.collectAsState()
   val showNetworkTab by preferences.showNetworkTab.collectAsState()
   val isOnlyHomeFilesTab = !showProfileTab && !showNetworkTab
-  val showTopBarSearch = !isMainTabPage || isOnlyHomeFilesTab
+  val showTopBarSearch = true
   val profileName by preferences.profileName.collectAsState()
   val profileImagePath by preferences.profileImagePath.collectAsState()
   val profileAvatar = rememberProfileAvatar(profileImagePath)
@@ -365,17 +738,11 @@ private fun NormalTopBar(
 
   val glassActive = liquidGlassActive()
 
-  TopAppBar(
+  val topBarContent: @Composable (Modifier) -> Unit = { barModifier ->
+    TopAppBar(
     colors =
       colors ?: TopAppBarDefaults.topAppBarColors(
-        containerColor =
-          if (wallpaperActive || glassActive) {
-            Color.Transparent
-          } else if (MaterialTheme.colorScheme.background == Color.Black) {
-            Color.Black
-          } else {
-            MaterialTheme.colorScheme.surfaceContainer
-          },
+        containerColor = Color.Transparent,
         titleContentColor = MaterialTheme.colorScheme.onSurface.onWallpaper(),
         navigationIconContentColor = MaterialTheme.colorScheme.onSurface.onWallpaper(),
         actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant.onWallpaper(),
@@ -470,8 +837,11 @@ private fun NormalTopBar(
     },
     navigationIcon = {
       if (onBackClick != null) {
-        IconButton(
+        AppTooltipIconButton(
+          tooltipTitle = stringResource(R.string.back),
+          tooltipDescription = "Return to previous view",
           onClick = onBackClick,
+          anchorPosition = TooltipAnchorPosition.Below,
           modifier = Modifier.padding(horizontal = 2.dp).browserTopBarFocus(),
         ) {
           Icon(
@@ -485,33 +855,18 @@ private fun NormalTopBar(
     },
     actions = {
       preSearchActions()
-      if (onRequestClick != null) {
-        IconButton(
-          onClick = onRequestClick,
-          modifier = Modifier.padding(horizontal = 2.dp).browserTopBarFocus(),
-        ) {
-          Icon(
-            Icons.RoundedFilled.Seerr,
-            contentDescription =
-              androidx.compose.ui.res.stringResource(
-                app.video.player.R.string.seerr_discover,
-              ),
-            modifier = Modifier.size(24.dp),
-            tint = MaterialTheme.colorScheme.secondary.onWallpaper(),
-          )
-        }
-      }
       if (onSearchClick != null && showTopBarSearch) {
-        IconButton(
+        val searchLabel = stringResource(R.string.settings_search_title)
+        AppTooltipIconButton(
+          tooltipTitle = searchLabel,
+          tooltipDescription = "Search titles in this view",
           onClick = onSearchClick,
+          anchorPosition = TooltipAnchorPosition.Below,
           modifier = Modifier.padding(horizontal = 2.dp).browserTopBarFocus(),
         ) {
           Icon(
             Icons.RoundedFilled.Search,
-            contentDescription =
-              androidx.compose.ui.res.stringResource(
-                app.video.player.R.string.settings_search_title,
-              ),
+            contentDescription = searchLabel,
             modifier = Modifier.size(24.dp),
             tint = MaterialTheme.colorScheme.secondary.onWallpaper(),
           )
@@ -519,8 +874,11 @@ private fun NormalTopBar(
       }
       postSearchActions()
       if (onSortClick != null) {
-        IconButton(
+        AppTooltipIconButton(
+          tooltipTitle = stringResource(R.string.sort),
+          tooltipDescription = "Change sorting and layout options",
           onClick = onSortClick,
+          anchorPosition = TooltipAnchorPosition.Below,
           modifier = Modifier.padding(horizontal = 2.dp).browserTopBarFocus(),
         ) {
           Icon(
@@ -533,8 +891,12 @@ private fun NormalTopBar(
       }
       additionalActions()
       if (onSettingsClick != null) {
-        IconButton(
+        val settingsTitle = if (showProfilePictureInSettings) profileName.ifBlank { stringResource(R.string.ui_settings) } else stringResource(R.string.ui_settings)
+        AppTooltipIconButton(
+          tooltipTitle = settingsTitle,
+          tooltipDescription = "Open settings and preferences",
           onClick = onSettingsClick,
+          anchorPosition = TooltipAnchorPosition.Below,
           modifier = Modifier.padding(horizontal = 2.dp).browserTopBarFocus(),
         ) {
           if (showProfilePictureInSettings) {
@@ -564,16 +926,27 @@ private fun NormalTopBar(
         }
       }
     },
-    modifier = modifier.then(
-      if (glassActive && !wallpaperActive) {
-        Modifier.appGlassSurface(
-          shape = RectangleShape,
-          containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),
-          enabled = true,
-        )
-      } else Modifier,
-    ),
+    modifier = barModifier,
   )
+  }
+
+  if (subCategoryContent != null) {
+    Column(
+      modifier = modifier.fillMaxWidth(),
+    ) {
+      topBarContent(Modifier.fullDockedTopBarSurface())
+      Spacer(modifier = Modifier.height(8.dp))
+      Box(
+        modifier = Modifier
+          .padding(horizontal = 12.dp)
+          .subCategoryGlassSurface(),
+      ) {
+        subCategoryContent()
+      }
+    }
+  } else {
+    topBarContent(modifier.fullDockedTopBarSurface())
+  }
 }
 
 /**
@@ -614,14 +987,7 @@ private fun SelectionTopBar(
   TopAppBar(
     colors =
       colors ?: TopAppBarDefaults.topAppBarColors(
-        containerColor =
-          if (wallpaperActive || glassActive) {
-            Color.Transparent
-          } else if (MaterialTheme.colorScheme.background == Color.Black) {
-            Color.Black
-          } else {
-            MaterialTheme.colorScheme.surfaceContainer
-          },
+        containerColor = Color.Transparent,
         titleContentColor = MaterialTheme.colorScheme.onSurface.onWallpaper(),
         navigationIconContentColor = MaterialTheme.colorScheme.onSurface.onWallpaper(),
         actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant.onWallpaper(),
@@ -731,8 +1097,11 @@ private fun SelectionTopBar(
     actions = {
       additionalActions()
       if (onRestore != null) {
-        IconButton(
+        AppTooltipIconButton(
+          tooltipTitle = stringResource(R.string.secure_folder_restore),
+          tooltipDescription = "Restore selected items from secure folder",
           onClick = onRestore,
+          anchorPosition = TooltipAnchorPosition.Below,
           modifier = Modifier.padding(horizontal = 1.dp).browserTopBarFocus(),
         ) {
           Icon(
@@ -745,15 +1114,17 @@ private fun SelectionTopBar(
       }
       // Play icon
       if (onPlay != null) {
-        IconButton(
+        val playLabel = stringResource(R.string.ui_play)
+        AppTooltipIconButton(
+          tooltipTitle = playLabel,
+          tooltipDescription = "Play selected items",
           onClick = onPlay,
+          anchorPosition = TooltipAnchorPosition.Below,
           modifier = Modifier.padding(horizontal = 1.dp).browserTopBarFocus(),
         ) {
           Icon(
             Icons.RoundedFilled.PlayArrow,
-            contentDescription =
-              androidx.compose.ui.res
-                .stringResource(app.video.player.R.string.ui_play),
+            contentDescription = playLabel,
             modifier = Modifier.size(28.dp),
             tint = MaterialTheme.colorScheme.primary.onWallpaper(),
           )
@@ -762,9 +1133,12 @@ private fun SelectionTopBar(
 
       // Rename icon
       if (onRename != null) {
-        IconButton(
+        AppTooltipIconButton(
+          tooltipTitle = stringResource(R.string.rename),
+          tooltipDescription = "Rename selected item",
           onClick = onRename,
           enabled = isSingleSelection,
+          anchorPosition = TooltipAnchorPosition.Below,
           modifier = Modifier.padding(horizontal = 1.dp).browserTopBarFocus(enabled = isSingleSelection),
         ) {
           Icon(
@@ -783,9 +1157,12 @@ private fun SelectionTopBar(
 
       if (onInfo != null) {
         val infoEnabled = selectedCount > 0
-        IconButton(
+        AppTooltipIconButton(
+          tooltipTitle = stringResource(R.string.info),
+          tooltipDescription = "View details and media info",
           onClick = onInfo,
           enabled = infoEnabled,
+          anchorPosition = TooltipAnchorPosition.Below,
           modifier = Modifier.padding(horizontal = 1.dp).browserTopBarFocus(enabled = infoEnabled),
         ) {
           Icon(
@@ -804,8 +1181,11 @@ private fun SelectionTopBar(
 
       // Share icon
       if (onShare != null) {
-        IconButton(
+        AppTooltipIconButton(
+          tooltipTitle = stringResource(R.string.generic_share),
+          tooltipDescription = "Share selected items",
           onClick = onShare,
+          anchorPosition = TooltipAnchorPosition.Below,
           modifier = Modifier.padding(horizontal = 1.dp).browserTopBarFocus(),
         ) {
           Icon(
@@ -819,8 +1199,11 @@ private fun SelectionTopBar(
 
       // Move to Secure Folder icon
       if (onMoveToSecure != null) {
-        IconButton(
+        AppTooltipIconButton(
+          tooltipTitle = stringResource(R.string.secure_folder_move_to),
+          tooltipDescription = "Move selected items to protected Secure Folder",
           onClick = onMoveToSecure,
+          anchorPosition = TooltipAnchorPosition.Below,
           modifier = Modifier.padding(horizontal = 1.dp).browserTopBarFocus(),
         ) {
           Icon(
@@ -834,8 +1217,11 @@ private fun SelectionTopBar(
 
       // Blacklist icon
       if (onBlacklist != null) {
-        IconButton(
+        AppTooltipIconButton(
+          tooltipTitle = stringResource(R.string.pref_folders_blacklist),
+          tooltipDescription = "Hide selected folders from library scans",
           onClick = onBlacklist,
+          anchorPosition = TooltipAnchorPosition.Below,
           modifier = Modifier.padding(horizontal = 1.dp).browserTopBarFocus(),
         ) {
           Icon(
@@ -849,8 +1235,11 @@ private fun SelectionTopBar(
 
       // Delete/Remove icon
       if (onDelete != null) {
-        IconButton(
+        AppTooltipIconButton(
+          tooltipTitle = stringResource(R.string.delete),
+          tooltipDescription = if (useRemoveIcon) "Remove selected items from list" else "Delete selected items",
           onClick = onDelete,
+          anchorPosition = TooltipAnchorPosition.Below,
           modifier = Modifier.padding(horizontal = 2.dp).browserTopBarFocus(),
         ) {
           Icon(
@@ -862,19 +1251,6 @@ private fun SelectionTopBar(
         }
       }
     },
-    modifier =
-      modifier
-        .clip(
-          RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 28.dp, bottomEnd = 28.dp),
-        )
-        .then(
-          if (glassActive && !wallpaperActive) {
-            Modifier.appGlassSurface(
-              shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 28.dp, bottomEnd = 28.dp),
-              containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),
-              enabled = true,
-            )
-          } else Modifier,
-        ),
+    modifier = modifier.fullDockedTopBarSurface(),
   )
 }

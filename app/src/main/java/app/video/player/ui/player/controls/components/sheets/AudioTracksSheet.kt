@@ -76,6 +76,7 @@ fun AudioTracksSheet(
   audioChannelsEnabled: Boolean = true,
   reverseStereoEnabled: Boolean = true,
   audioEffectsEnabled: Boolean = true,
+  isAudioOnly: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val audioPreferences = koinInject<AudioPreferences>()
@@ -180,6 +181,8 @@ fun AudioTracksSheet(
 
             val volumeNormalization by audioPreferences.volumeNormalization.collectAsState()
             val drcEnabled by audioPreferences.drcEnabled.collectAsState()
+            val clearVoicePref = if (isAudioOnly) audioPreferences.clearVoiceEnabled else audioPreferences.videoClearVoiceEnabled
+            val clearVoiceEnabled by clearVoicePref.collectAsState()
 
             PlayerSheetSectionHeader(stringResource(R.string.pref_audio_effects))
             Row(
@@ -208,6 +211,33 @@ fun AudioTracksSheet(
                 style = MaterialTheme.typography.bodyLarge)
               IconSwitch(checked = drcEnabled, onCheckedChange = null, enabled = audioEffectsEnabled)
             }
+            val cvContext = androidx.compose.ui.platform.LocalContext.current
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).heightIn(min = 56.dp)
+                .animatedPlayerSheetBackground(clearVoiceEnabled && audioEffectsEnabled, MaterialTheme.shapes.medium)
+                .toggleable(
+                  value = clearVoiceEnabled && audioEffectsEnabled,
+                  role = Role.Switch,
+                  onValueChange = { next ->
+                    if (!audioEffectsEnabled) {
+                      android.widget.Toast.makeText(
+                        cvContext,
+                        "Disable Bit-Perfect Audio to use Clear Voice",
+                        android.widget.Toast.LENGTH_SHORT,
+                      ).show()
+                    } else {
+                      clearVoicePref.set(next)
+                    }
+                  },
+                )
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+              horizontalArrangement = Arrangement.spacedBy(16.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text("Clear Voice (Dialogue Focus)", modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge)
+              IconSwitch(checked = clearVoiceEnabled, onCheckedChange = null, enabled = audioEffectsEnabled)
+            }
           }
         }
       }
@@ -232,6 +262,7 @@ fun AudioTrackCard(
         index = groupIndex,
         itemCount = groupSize,
         layout = ConnectedLayout.Vertical,
+        selected = isSelected,
       )
     } else {
       MaterialTheme.shapes.medium

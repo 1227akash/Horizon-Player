@@ -9,6 +9,8 @@
 
 package app.video.player.ui.player.controls.components.sheets
 
+import app.video.player.ui.components.AppTooltipIconButton
+
 import android.net.Uri
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -58,6 +60,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,13 +68,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.res.stringResource
 import app.video.player.R
+import app.video.player.data.youtube.YouTubeTabStore
 import app.video.player.domain.media.model.Video
 import app.video.player.domain.thumbnail.ThumbnailRepository
 import app.video.player.preferences.preference.collectAsState
 import app.video.player.presentation.components.PlayerSheet
 import app.video.player.presentation.components.RemoteImage
 import app.video.player.ui.browser.dialogs.AddToPlaylistDialog
+import app.video.player.ui.browser.youtube.YouTubePlaylistPickerSheet
 import app.video.player.ui.player.PlaybackSession
+import app.video.player.ui.player.YouTubePlaybackResolver
 import app.video.player.ui.player.controls.components.MiniAudioVisualizer
 import app.video.player.ui.icons.Icon
 import app.video.player.ui.icons.Icons
@@ -329,6 +335,18 @@ fun PlaylistSheet(
   }
 
   var showAddToPlaylistDialog by rememberSaveable { mutableStateOf(false) }
+  val context = LocalContext.current
+  val youTubeTabStore = koinInject<YouTubeTabStore>()
+  val youtubeCustomPlaylists by youTubeTabStore.customPlaylists.collectAsState()
+  val sessionQueue by PlaybackSession.queue.collectAsState()
+  val youtubeQueueVideos =
+    remember(sessionQueue.items) {
+      sessionQueue.items.mapNotNull(YouTubePlaybackResolver::toYouTubeVideoItem)
+    }
+  val isYouTubeQueue =
+    remember(sessionQueue.items, youtubeQueueVideos) {
+      sessionQueue.items.isNotEmpty() && youtubeQueueVideos.size == sessionQueue.items.size
+    }
 
   PlayerSheet(
     onDismissRequest = onDismissRequest,
@@ -391,7 +409,9 @@ fun PlaylistSheet(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
           ) {
-            IconButton(
+            AppTooltipIconButton(
+              tooltipTitle = stringResource(R.string.save_queue_as_playlist),
+              tooltipDescription = "Save current Up Next queue as a reusable playlist",
               onClick = { showAddToPlaylistDialog = true },
             ) {
               Icon(
@@ -403,12 +423,15 @@ fun PlaylistSheet(
 
             // Toggle button for list/grid view (only in landscape) — v2.5.0 behavior
             if (!isPortrait) {
-              IconButton(
+              val viewModeTitle = if (isListMode) "Switch to Grid View" else "Switch to List View"
+              AppTooltipIconButton(
+                tooltipTitle = viewModeTitle,
+                tooltipDescription = "Toggle queue layout between List and Grid",
                 onClick = { isListMode = !isListMode },
               ) {
                 Icon(
                   imageVector = if (isListMode) Icons.RoundedFilled.GridView else Icons.RoundedFilled.ViewList,
-                  contentDescription = if (isListMode) "Switch to Grid View" else "Switch to List View",
+                  contentDescription = viewModeTitle,
                   tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
@@ -420,16 +443,17 @@ fun PlaylistSheet(
         if (isListMode) {
           // Vertical list mode (original implementation)
           // Keep a stable drag preview while queue metadata updates in the background.
-          var displayPlaylist by remember { mutableStateOf(playlist) }
+          var displayPlaylist by remember { mutableStateOf(playlist.distinctBy { it.queueEntryId }) }
           var dragInProgress by remember { mutableStateOf(false) }
           var pendingOrder by remember { mutableStateOf<List<Long>?>(null) }
           LaunchedEffect(playlist, dragInProgress, pendingOrder) {
             if (!dragInProgress) {
+              val uniquePlaylist = playlist.distinctBy { it.queueEntryId }
               val expected = pendingOrder
-              val incomingOrder = playlist.map { it.queueEntryId }
+              val incomingOrder = uniquePlaylist.map { it.queueEntryId }
               if (expected == null || incomingOrder == expected || incomingOrder.toSet() != expected.toSet()) {
                 pendingOrder = null
-                displayPlaylist = playlist
+                displayPlaylist = uniquePlaylist
               }
             }
           }
@@ -549,13 +573,52 @@ fun PlaylistSheet(
     }
 
   if (showAddToPlaylistDialog && playlist.isNotEmpty()) {
-    val queueVideos = remember(playlist) { playlist.map { it.toVideo() } }
-    AddToPlaylistDialog(
-      isOpen = true,
-      videos = queueVideos,
-      onDismiss = { showAddToPlaylistDialog = false },
-      onSuccess = { showAddToPlaylistDialog = false },
-    )
+    if (isYouTubeQueue) {
+      YouTubePlaylistPickerSheet(
+        videos = youtubeQueueVideos,
+        playlists = youtubeCustomPlaylists,
+        usePlayerSheet = true,
+        onDismiss = { showAddToPlaylistDialog = false },
+        onSelectPlaylist = { selectedPlaylist ->
+          if (youtubeQueueVideos.size == 1) {
+            val singleVideo = youtubeQueueVideos.first()
+            val added = youTubeTabStore.toggleVideoInCustomPlaylist(selectedPlaylist.playlistId, singleVideo)
+            android.widget.Toast.makeText(
+              context,
+              if (added) "Added to YouTube playlist \"${selectedPlaylist.title}\""
+              else "Removed from \"${selectedPlaylist.title}\"",
+              android.widget.Toast.LENGTH_SHORT,
+            ).show()
+          } else {
+            val addedCount = youTubeTabStore.addVideosToCustomPlaylist(selectedPlaylist.playlistId, youtubeQueueVideos)
+            android.widget.Toast.makeText(
+              context,
+              if (addedCount > 0) "Added $addedCount items to YouTube playlist \"${selectedPlaylist.title}\""
+              else "Already in \"${selectedPlaylist.title}\"",
+              android.widget.Toast.LENGTH_SHORT,
+            ).show()
+          }
+          showAddToPlaylistDialog = false
+        },
+        onCreateWithVideos = { title ->
+          youTubeTabStore.createCustomPlaylistWithVideos(title, youtubeQueueVideos)
+          android.widget.Toast.makeText(
+            context,
+            "Saved ${youtubeQueueVideos.size} items to YouTube playlist \"$title\"",
+            android.widget.Toast.LENGTH_SHORT,
+          ).show()
+          showAddToPlaylistDialog = false
+        },
+      )
+    } else {
+      val queueVideos = remember(playlist) { playlist.map { it.toVideo() } }
+      AddToPlaylistDialog(
+        isOpen = true,
+        videos = queueVideos,
+        onDismiss = { showAddToPlaylistDialog = false },
+        onSuccess = { showAddToPlaylistDialog = false },
+      )
+    }
   }
 }
 

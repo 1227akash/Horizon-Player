@@ -118,8 +118,7 @@ object AboutScreen : Screen {
     val systemStats = remember { collectSystemStats(context) }
     val deviceInfo = remember { collectDeviceInfo() }
 
-    Scaffold(
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         SettingsTopAppBar(
           title = stringResource(id = R.string.pref_about_title),
@@ -409,7 +408,7 @@ object AboutScreen : Screen {
                       tint = Color(0xFFEC4899),
                     )
                     Text(
-                      text = stringResource(R.string.ui_by_krishna),
+                      text = stringResource(R.string.ui_by_akash),
                       style = MaterialTheme.typography.titleMedium,
                       fontWeight = FontWeight.Bold,
                       color = cs.onSurface,

@@ -84,9 +84,7 @@ object DecoderPreferencesScreen : Screen {
     val isDeviceVulkanSupported = remember { VulkanCapabilities.isDeviceSupported(context) }
     val isVulkanSupported = BuildConfig.MPV_SUPPORTS_VULKAN && isDeviceVulkanSupported
     var showGpuNextWarning by remember { mutableStateOf(false) }
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       contentWindowInsets = settingsContentWindowInsets(),
       topBar = {
         SettingsTopAppBar(
@@ -100,6 +98,7 @@ object DecoderPreferencesScreen : Screen {
           rememberSettingsSearchList(DecoderPreferencesScreen, MaterialTheme.colorScheme.primary)
         LazyColumn(
           state = settingsListState,
+          contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp),
           modifier =
             Modifier
               .fillMaxSize()
@@ -115,13 +114,48 @@ object DecoderPreferencesScreen : Screen {
 
           item {
             PreferenceCard {
+              val alwaysCoolThermal by preferences.alwaysCoolThermalMode.collectAsState()
+              SwitchPreference(
+                value = alwaysCoolThermal,
+                onValueChange = { enabled ->
+                  preferences.alwaysCoolThermalMode.set(enabled)
+                  android.widget.Toast.makeText(
+                    context,
+                    if (enabled) {
+                      "Always-Cool Thermal Mode ON: low-heat scaling & auto thermal throttling active"
+                    } else {
+                      "Always-Cool Thermal Mode OFF"
+                    },
+                    android.widget.Toast.LENGTH_SHORT,
+                  ).show()
+                },
+                title = { Text("Always-Cool Thermal Mode") },
+                summary = {
+                  Text(
+                    "Keeps GPU/CPU cool during playback with low-heat scaling, fast decode, and automatic thermal throttling",
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
+
               val batterySaver by preferences.batterySaver.collectAsState()
               val autoBatterySaver by preferences.autoBatterySaver.collectAsState()
 
               SwitchPreference(
                 modifier = Modifier.settingsSearchTarget(R.string.pref_battery_saver_title),
                 value = batterySaver,
-                onValueChange = { preferences.batterySaver.set(it) },
+                onValueChange = { enabled ->
+                  preferences.batterySaver.set(enabled)
+                  android.widget.Toast.makeText(
+                    context,
+                    if (enabled) {
+                      "Battery Saver ON: fast bilinear scaling & heavy shaders paused"
+                    } else {
+                      "Battery Saver OFF"
+                    },
+                    android.widget.Toast.LENGTH_SHORT,
+                  ).show()
+                },
                 title = { Text(stringResource(R.string.pref_battery_saver_title)) },
                 summary = {
                   Text(
@@ -145,6 +179,8 @@ object DecoderPreferencesScreen : Screen {
                   )
                 },
               )
+
+              PreferenceDivider()
             }
           }
 

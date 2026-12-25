@@ -9,6 +9,10 @@ pluginManagement {
         excludeGroup("com.google.devtools.ksp")
       }
     }
+    maven {
+      name = "GoogleMavenCentralMirror"
+      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+    }
     mavenCentral()
     gradlePluginPortal()
   }
@@ -17,6 +21,10 @@ dependencyResolutionManagement {
   repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
   repositories {
     google()
+    maven {
+      name = "GoogleMavenCentralMirror"
+      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+    }
     mavenCentral()
     exclusiveContent {
       forRepository {
@@ -50,4 +58,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "video-player"
 include(":app")
+include(":audio:decent-usb-audio-driver")
 include(":baselineprofile")

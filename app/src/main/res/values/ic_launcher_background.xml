@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Stealth Carbon adaptive icon background -->
-    <!-- Velvet Void flagship launcher backdrop matching Velvet Nebula Violet theme -->
-    <color name="ic_launcher_background">#FF120914</color>
+    <!-- Pure OLED black adaptive icon backdrop for the glass aperture logo -->
+    <color name="ic_launcher_background">#FF000000</color>
 </resources>

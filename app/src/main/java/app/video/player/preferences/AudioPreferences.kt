@@ -44,9 +44,29 @@ class AudioPreferences(
   val audioBackgroundPlayback = preferenceStore.getBoolean("audio_player_background_playback", true)
   val miniPlayerTrackSwitching = preferenceStore.getBoolean("audio_mini_player_track_switching", false)
   val volumeNormalization = preferenceStore.getBoolean("audio_volume_normalization", false)
+  val replayGainMode = preferenceStore.getEnum("audio_replaygain_mode", ReplayGainMode.Off)
+  val replayGainPreampDb = preferenceStore.getFloat("audio_replaygain_preamp_db", 0f)
+  val replayGainPreventClipping = preferenceStore.getBoolean("audio_replaygain_prevent_clipping", true)
+  val loudnormEnabled = preferenceStore.getBoolean("audio_loudnorm_enabled", false)
+  val gaplessPlayback = preferenceStore.getEnum("audio_gapless_playback", GaplessPlaybackMode.Yes)
   val spatialAudio = preferenceStore.getBoolean("audio_spatial_audio", false)
   val spatialAudioMode = preferenceStore.getEnum("audio_spatial_audio_mode", SpatialAudioMode.StereoWidening)
+  val crossfeedEnabled = preferenceStore.getBoolean("audio_crossfeed_enabled", false)
+  val channelBalance = preferenceStore.getFloat("audio_channel_balance", 0f)
   val drcEnabled = preferenceStore.getBoolean("audio_drc_enabled", false)
+  val clearVoiceEnabled = preferenceStore.getBoolean("audio_clear_voice_enabled", false)
+  val videoClearVoiceEnabled = preferenceStore.getBoolean("video_clear_voice_enabled", false)
+  val bitPerfectAudio = preferenceStore.getBoolean("audio_bit_perfect_enabled", false)
+  val bitPerfectAutoEnabled = preferenceStore.getBoolean("audio_bit_perfect_auto_enabled", false)
+  val autoEqEnabled = preferenceStore.getBoolean("audio_autoeq_enabled", false)
+  val autoEqTarget = preferenceStore.getString("audio_autoeq_target", "AutoEQ Default (Lab Target)")
+  val autoEqModel = preferenceStore.getString("audio_autoeq_model", "None")
+  val autoEqCustomPeq = preferenceStore.getString("audio_autoeq_custom_peq", "")
+  val perOutputProfilesEnabled = preferenceStore.getBoolean("audio_per_output_profiles_enabled", false)
+  val outputProfileSpeaker = preferenceStore.getString("audio_output_profile_speaker", "")
+  val outputProfileWired = preferenceStore.getString("audio_output_profile_wired", "")
+  val outputProfileBluetooth = preferenceStore.getString("audio_output_profile_bluetooth", "")
+  val outputProfileUsbDac = preferenceStore.getString("audio_output_profile_usb_dac", "")
   val equalizerEnabled = preferenceStore.getBoolean("audio_equalizer_enabled", false)
   val equalizerMode = preferenceStore.getString("audio_equalizer_mode", "DYNAMIC")
   val equalizerBands =
@@ -66,11 +86,14 @@ class AudioPreferences(
   val audioOrientation = preferenceStore.getEnum("audio_player_orientation", AudioPlayerOrientation.Portrait)
   val audioAmbientMode = preferenceStore.getBoolean("audio_ambient_mode", true)
   val immersiveArtwork = preferenceStore.getBoolean("audio_immersive_artwork", true)
+  val carDrivingMode = preferenceStore.getBoolean("audio_car_driving_mode", false)
   val audioWavySeekbar = preferenceStore.getBoolean("audio_wavy_seekbar", true)
   val wavyVisualizerMode = preferenceStore.getEnum("wavy_visualizer_mode", WavyVisualizerMode.OneSide)
+  val musicPlayingIndicatorStyle =
+    preferenceStore.getEnum("music_playing_indicator_style", MusicPlayingIndicatorStyle.FrostedPill)
   val enabledMusicTabs = preferenceStore.getStringSet(
     "enabled_music_tabs",
-    setOf("ALL_MUSIC", "FAVORITES", "PLAYLISTS", "FOLDERS", "ALBUMS", "ARTISTS"),
+    setOf("SONGS", "FAVORITES", "PLAYLISTS", "FOLDERS", "ALBUMS", "ARTISTS"),
   )
   val musicTabOrder = preferenceStore.getObject(
     key = "music_tab_order",
@@ -175,6 +198,14 @@ enum class WavyVisualizerMode(
   Disabled(R.string.pref_wavy_visualizer_disabled),
 }
 
+enum class MusicPlayingIndicatorStyle(
+  @StringRes val titleRes: Int,
+) {
+  FrostedPill(R.string.pref_music_indicator_frosted_pill),
+  CornerVinyl(R.string.pref_music_indicator_corner_vinyl),
+  CornerEqChip(R.string.pref_music_indicator_corner_eq_chip),
+}
+
 enum class AudioChannels(
   @StringRes val title: Int,
   val property: String,
@@ -187,4 +218,22 @@ enum class AudioChannels(
   Mono(R.string.pref_audio_channels_mono, "audio-channels", "mono"),
   Stereo(R.string.pref_audio_channels_stereo, "audio-channels", "stereo"),
   ReverseStereo(R.string.pref_audio_channels_stereo_reversed, "af", "pan=[stereo|c0=c1|c1=c0]"),
+}
+
+enum class ReplayGainMode(
+  val title: String,
+  val mpvValue: String,
+) {
+  Off("Off", "no"),
+  Track("Track", "track"),
+  Album("Album", "album"),
+}
+
+enum class GaplessPlaybackMode(
+  val title: String,
+  val mpvValue: String,
+) {
+  Yes("Enabled (Gapless)", "yes"),
+  Weak("Weak (Same Format Only)", "weak"),
+  No("Disabled", "no"),
 }

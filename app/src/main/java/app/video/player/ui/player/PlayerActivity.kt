@@ -53,11 +53,14 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.background
+import app.video.player.preferences.preference.collectAsState as prefCollectAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -85,7 +88,6 @@ import app.video.player.database.entities.PlaylistEntity
 import app.video.player.database.entities.PlaylistItemEntity
 import app.video.player.database.repository.NetworkStreamEntryRepository
 import app.video.player.databinding.PlayerLayoutBinding
-import app.video.player.domain.anime4k.Anime4KManager
 import app.video.player.domain.fonts.GoogleFontsRepository
 import app.video.player.domain.network.NetworkPlaybackUri
 import app.video.player.domain.playbackstate.repository.PlaybackStateRepository
@@ -122,7 +124,6 @@ import app.video.player.utils.device.VulkanCapabilities
 import app.video.player.utils.device.appUiScaleOverrideConfiguration
 import app.video.player.utils.history.RecentlyPlayedOps
 import app.video.player.utils.media.HttpUtils
-import app.video.player.utils.media.JellyfinSessionReporter
 import app.video.player.utils.media.MediaUtils
 import app.video.player.utils.media.fileExtension
 import app.video.player.utils.media.M3UParseResult
@@ -294,12 +295,14 @@ class PlayerActivity :
    * Manager for file operations.
    */
   private val fileManager: FileManager by inject()
+  private val youTubeStreamProxy: app.video.player.data.youtube.YouTubeStreamProxy by inject()
+  private val youTubeTabStore: app.video.player.data.youtube.YouTubeTabStore by inject()
 
   /**
    * Track selector for automatic audio/subtitle selection
    */
   private val trackSelector: TrackSelector by lazy {
-    TrackSelector(audioPreferences, subtitlesPreferences)
+    TrackSelector(audioPreferences, subtitlesPreferences, youTubeTabStore)
   }
 
   // ==================== Views ====================
@@ -312,6 +315,9 @@ class PlayerActivity :
   override fun currentThumbnailSource(): String? = currentPlayableUri
 
   override fun isCurrentMediaKnownAudio(): Boolean {
+    val sessionKind = PlaybackSession.state.value.currentItem?.effectiveMediaKind()
+    if (sessionKind == DeclaredPlaybackMediaKind.AUDIO) return true
+    if (sessionKind == DeclaredPlaybackMediaKind.VIDEO) return false
     val extension =
       sequenceOf(fileName, currentPlayableUri)
         .filterNotNull()
@@ -319,6 +325,13 @@ class PlayerActivity :
         .firstOrNull { it in FileTypeUtils.AUDIO_EXTENSIONS || it in FileTypeUtils.VIDEO_EXTENSIONS }
     if (extension != null) return extension in FileTypeUtils.AUDIO_EXTENSIONS
     return isKnownAudioLaunch(intent)
+  }
+
+  private fun isSessionOrIntentAudioMode(sourceIntent: Intent = intent): Boolean {
+    val sessionKind = PlaybackSession.state.value.currentItem?.effectiveMediaKind()
+    if (sessionKind == DeclaredPlaybackMediaKind.AUDIO) return true
+    if (sessionKind == DeclaredPlaybackMediaKind.VIDEO) return false
+    return viewModel.isAudioOnly.value || isKnownAudioLaunch(sourceIntent) || isCurrentMediaKnownAudio()
   }
 
   // ==================== State Management ====================
@@ -449,6 +462,7 @@ class PlayerActivity :
   private var pendingBackgroundTransition = false
   private var pendingBackNavigationBackgroundTransition = false
   private var returnToBrowserAfterMinimize = false
+  private var consecutiveYouTubeSkipCount = 0
   private var predictivePlayerSheetDrag: PlayerSheetDrag? = null
   private var predictivePlayerSheetRestoreJob: Job? = null
   // The player shrinks itself into the mini player before finishing; see PlayerSheetTransitions.
@@ -471,8 +485,6 @@ class PlayerActivity :
   private var playbackActivityStarted = false
   private var subtitleAutoloadJob: Job? = null
   private var rendererRecoveryWakeLock: PowerManager.WakeLock? = null
-  private var jellyfinSessionReporter: JellyfinSessionReporter? = null
-  private var jellyfinProgressJob: Job? = null
   private val screenUnlockPlaybackController = ScreenUnlockPlaybackController()
   private var backgroundServiceSyncJob: Job? = null
   private var backgroundHandoffJob: Job? = null
@@ -637,33 +649,47 @@ class PlayerActivity :
   /**
    * Listener for audio focus changes.
    */
+  private fun isAudioFocusHandedOffToService(): Boolean =
+    isFinishing ||
+      isDestroyed ||
+      pendingBackgroundTransition ||
+      (isBackgroundPlaybackSessionActive && !MediaPlaybackService.activityForeground && !isInPictureInPictureMode)
+
+  private fun attachActivityCallMonitor() {
+    PlaybackCallMonitor.attach(applicationContext, "activity") {
+      !isFinishing &&
+        !isDestroyed &&
+        (!isBackgroundPlaybackSessionActive || MediaPlaybackService.activityForeground || isInPictureInPictureMode) &&
+        ownsPlaybackSession() &&
+        requestAudioFocus()
+    }
+  }
+
   private val audioFocusChangeListener =
     AudioManager.OnAudioFocusChangeListener { focusChange ->
       if (audioPreferences.ignoreAudioFocus.get()) return@OnAudioFocusChangeListener
       PlaybackActivityOwner.runIfOwner(playbackOwnerToken, Unit) {
         when (focusChange) {
           AudioManager.AUDIOFOCUS_LOSS -> {
-            audioFocusRequestActive = false
-            holdsAudioFocus = false
             resumeOnAudioFocusGain = false
             playbackDelayedForAudioFocus = false
             restoreDuckedAudioVolume()
             // Ignore the loss caused by handing off playback to the detached
             // MediaPlaybackService so minimizing into the Mini Player does not pause.
-            val handoff = isFinishing || isDestroyed || isBackgroundPlaybackSessionActive ||
-              MediaPlaybackService.isActivityHandoffInProgress()
-            if (!handoff) {
+            if (!isAudioFocusHandedOffToService()) {
               // Focus callbacks must not use the ordinary pause action: it abandons focus and can
               // erase the resume intent while Android is still dispatching a transient focus cycle.
               PlaybackSession.setPropertyBoolean("pause", true)
+              abandonAudioFocus()
+            } else {
+              audioFocusRequestActive = false
+              holdsAudioFocus = false
             }
           }
 
           AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
             holdsAudioFocus = false
-            val handoff = isFinishing || isDestroyed || isBackgroundPlaybackSessionActive ||
-              MediaPlaybackService.isActivityHandoffInProgress()
-            if (!handoff) {
+            if (!isAudioFocusHandedOffToService()) {
               val wasPlaying = PlaybackSession.getPropertyBoolean("pause") == false
               // Android can dispatch the same transient loss more than once during a call. Once a
               // playing session has requested resume, a later callback must not overwrite it merely
@@ -674,7 +700,12 @@ class PlayerActivity :
           }
 
           AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-            if (volumeBeforeAudioFocusDuck == null) {
+            if (!isAudioFocusHandedOffToService() && PlaybackCallMonitor.isCallActive(audioManager)) {
+              holdsAudioFocus = false
+              val wasPlaying = PlaybackSession.getPropertyBoolean("pause") == false
+              resumeOnAudioFocusGain = resumeOnAudioFocusGain || wasPlaying
+              PlaybackSession.setPropertyBoolean("pause", true)
+            } else if (volumeBeforeAudioFocusDuck == null) {
               PlaybackSession.getPropertyDouble("volume")?.let { volume ->
                 volumeBeforeAudioFocusDuck = volume
                 PlaybackSession.setPropertyDouble("volume", volume * 0.5)
@@ -708,6 +739,9 @@ class PlayerActivity :
     }
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, android.R.anim.fade_in, android.R.anim.fade_out)
+    }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && !isKnownAudioLaunch(intent)) {
       applyLegacySystemBars(showStatus = false, showNavigation = false, isAudio = false)
     }
@@ -812,6 +846,7 @@ class PlayerActivity :
     // Audio focus and video transforms must be ready before loadfile can begin. The remaining UI,
     // media-session and notification plumbing is initialized after the load has been dispatched.
     setupAudio()
+    attachActivityCallMonitor()
     setupVideoTransformObserver()
     // Note: screenStateReceiver is now registered in onStart() and
     // unregistered in onStop(), matching the noisyReceiver pattern.
@@ -983,7 +1018,7 @@ class PlayerActivity :
 
     lifecycleScope.launch {
       audioPreferences.audioOrientation.changes().drop(1).collect {
-        if (isKnownAudioLaunch(intent) || viewModel.isAudioOnly.value) {
+        if (isSessionOrIntentAudioMode()) {
           setOrientation()
         }
       }
@@ -991,7 +1026,7 @@ class PlayerActivity :
 
     lifecycleScope.launch {
       playerPreferences.orientation.changes().drop(1).collect {
-        if (!isKnownAudioLaunch(intent) && !viewModel.isAudioOnly.value) setOrientation()
+        if (!isSessionOrIntentAudioMode()) setOrientation()
       }
     }
 
@@ -1006,7 +1041,8 @@ class PlayerActivity :
         if (!mpvInitialized || !ownsPlaybackSession()) return@collect
         if (ignore) {
           abandonAudioFocus()
-        } else if (MediaPlaybackService.activityForeground && !isBackgroundPlaybackSessionActive &&
+        } else if (MediaPlaybackService.activityForeground &&
+          (!isBackgroundPlaybackSessionActive || isInPictureInPictureMode) &&
           PlaybackSession.getPropertyBoolean("pause") == false && !requestAudioFocus()
         ) {
           PlaybackSession.setPropertyBoolean("pause", true)
@@ -1015,7 +1051,7 @@ class PlayerActivity :
     }
 
     lifecycleScope.launch {
-      viewModel.chapters
+      viewModel.sourceChapters
         .map { chapters -> chapters.map { ChapterNode(time = it.start, title = it.name) } }
         .distinctUntilChanged()
         .collect { chapterNodes ->
@@ -1263,28 +1299,35 @@ class PlayerActivity :
 
     // Background playback or Mini Player handoff on Back: return to the browser while handing
     // the live MPV session to the foreground service. This is also the PiP-failure fallback.
+    val miniPlayerHandoff = isMiniPlayerEnabled()
     if (
-      isMiniPlayerEnabled() ||
+      miniPlayerHandoff ||
       PlayerLifecyclePolicy.shouldStartBackgroundPlaybackOnBack(
         backgroundPlaybackEnabled = isBackgroundPlaybackEnabled(),
         mediaReady = isReady,
       )
     ) {
+      if (miniPlayerHandoff) {
+        returnToBrowserAfterMinimize = true
+      }
       when (startBackgroundPlayback()) {
         BackgroundPlaybackStartResult.Started -> {
           pendingBackNavigationBackgroundTransition = true
-          if (isMiniPlayerEnabled()) {
+          if (miniPlayerHandoff) {
             startSheetCollapse()
+            completePendingBackgroundHandoff()
+          } else if (mediaPlaybackService?.isForegroundReady() == true) {
+            setActivityMediaSessionActive(false)
+            finishIntoBackgroundPlayback()
           } else {
-            isUserFinishing = true
-            finish()
+            completePendingBackgroundHandoff()
           }
-          completePendingBackgroundHandoff()
         }
         BackgroundPlaybackStartResult.PendingPermission -> {
           pendingBackNavigationBackgroundTransition = true
         }
         BackgroundPlaybackStartResult.Blocked -> {
+          returnToBrowserAfterMinimize = false
           isUserFinishing = true
           finish()
         }
@@ -1369,13 +1412,68 @@ class PlayerActivity :
       if (isDestroyed || isFinishing) return
       binding.controls.setContent {
         HorizonPlayerTheme {
-          Box(modifier = Modifier.fillMaxSize()) {
+          var playerEntered by androidx.compose.runtime.remember { mutableStateOf(false) }
+          LaunchedEffect(Unit) { playerEntered = true }
+          val enterAlpha = androidx.compose.animation.core.animateFloatAsState(
+            targetValue = if (playerEntered) 1f else 0f,
+            animationSpec = androidx.compose.animation.core.tween(
+              250,
+              easing = androidx.compose.animation.core.FastOutSlowInEasing,
+            ),
+            label = "playerRootFadeIn",
+          )
+          val isAudioOnly by viewModel.isAudioOnly.collectAsState()
+          val nightWarmTint by playerPreferences.nightWarmTint.prefCollectAsState()
+          val nightTintAlpha by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = if (nightWarmTint && !isAudioOnly) 0.16f else 0f,
+            label = "nightWarmTintAlpha",
+          )
+          val dimOnLongPause by playerPreferences.dimScreenOnLongPause.prefCollectAsState()
+          val isPaused by PlaybackSession.propBoolean["pause"].collectAsState()
+          val controlsShown by viewModel.controlsShown.collectAsState()
+          var isLongPauseDimmed by androidx.compose.runtime.remember { mutableStateOf(false) }
+          LaunchedEffect(dimOnLongPause, isPaused, isAudioOnly, controlsShown) {
+            if (dimOnLongPause && isPaused == true && !isAudioOnly && !isInPictureInPictureMode && !controlsShown) {
+              delay(15_000L)
+              isLongPauseDimmed = true
+            } else if (dimOnLongPause && isPaused == true && !isAudioOnly && !isInPictureInPictureMode && controlsShown) {
+              isLongPauseDimmed = false
+              delay(15_000L)
+              isLongPauseDimmed = true
+              viewModel.hideControls()
+            } else {
+              isLongPauseDimmed = false
+            }
+          }
+          val dimOverlayAlpha by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = if (isLongPauseDimmed) 0.72f else 0f,
+            label = "longPauseDimAlpha",
+          )
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .graphicsLayer { alpha = enterAlpha.value },
+          ) {
+            if (nightTintAlpha > 0f) {
+              Box(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .background(androidx.compose.ui.graphics.Color(0xFFFF8C28).copy(alpha = nightTintAlpha)),
+              )
+            }
             if (playerControlsReady) {
               PlayerControls(
                 viewModel = viewModel,
                 onBackPress = ::handleBackPress,
                 videoSurface = binding.player,
                 modifier = Modifier,
+              )
+            }
+            if (dimOverlayAlpha > 0f) {
+              Box(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = dimOverlayAlpha)),
               )
             }
             PlayerSheetTransitionOverlay(
@@ -1609,8 +1707,8 @@ class PlayerActivity :
     lifecycleScope.launch {
       repeatOnLifecycle(Lifecycle.State.STARTED) {
         viewModel.isAudioOnly.collect { isAudioOnly ->
+          applyPlaybackBrightnessPolicy(isAudio = isAudioOnly)
           if (isAudioOnly) {
-            applyPlaybackBrightnessPolicy(isAudio = true)
             viewModel.showControls()
             binding.player.visibility = View.INVISIBLE
             try {
@@ -1633,6 +1731,10 @@ class PlayerActivity :
               restoreFullSizePlayerBounds()
             }
           }
+          if (mpvInitialized && !player.isExiting && !isFinishing) {
+            setOrientation()
+          }
+          applySystemBarsForPlayback()
           updateStatusBarProtection()
         }
       }
@@ -1684,7 +1786,9 @@ class PlayerActivity :
     // foreground Activity re-acquires focus from onStart() after the service is torn down.
     val reattachingSession = reusingPlaybackSessionOnLaunch
     if (!serviceBound && !reattachingSession) {
-      requestAudioFocus()
+      if (!requestAudioFocus() || PlaybackCallMonitor.isCallActive(audioManager)) {
+        PlaybackSession.setPropertyBoolean("pause", true)
+      }
     }
   }
 
@@ -1761,14 +1865,23 @@ class PlayerActivity :
     }
   }
 
-  private fun shouldEnterPipOnNavigation(): Boolean =
-    PlayerLifecyclePolicy.shouldEnterPipOnNavigation(
-      autoPipEnabled = DeviceFormFactor.supportsPlaybackPictureInPicture(this) && playerPreferences.autoPiPOnNavigation.get(),
+  private fun shouldEnterPipOnNavigation(): Boolean {
+    val item = PlaybackSession.state.value.currentItem
+    val autoPipPref =
+      if (item != null && YouTubePlaybackResolver.isYouTubeItem(item)) {
+        youTubeTabStore.config.value.videoBackgroundBehavior ==
+          app.video.player.data.youtube.YouTubeBackgroundBehavior.PIP
+      } else {
+        playerPreferences.autoPiPOnNavigation.get()
+      }
+    return PlayerLifecyclePolicy.shouldEnterPipOnNavigation(
+      autoPipEnabled = DeviceFormFactor.supportsPlaybackPictureInPicture(this) && autoPipPref,
       mediaReady = isReady,
       isAudioMedia = viewModel.isAudioOnly.value || isCurrentMediaKnownAudio(),
       isActivityUnavailable = isFinishing || isDestroyed || isUserFinishing,
       isAlreadyInPip = isInPictureInPictureMode,
     )
+  }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
@@ -1783,6 +1896,8 @@ class PlayerActivity :
     restoreForegroundVideoAndAmbientIfUnlocked()
     // Restore bars requested with controls after keyguard, dialogs and OEM immersive resets.
     applySystemBarsForPlayback()
+    updateKeepScreenOn()
+    applyVideoDisplayRefreshRate()
     if (shouldAutoHideSystemBars()) {
       scheduleSystemBarsAutoHide(delayMs = 250L)
     }
@@ -1807,6 +1922,7 @@ class PlayerActivity :
   }
 
   override fun onDestroy() {
+    PlaybackCallMonitor.detach("activity")
     PlaybackSession.isPipMode = false
     releaseRendererRecoveryWakeLock()
     Log.d(TAG, "PlayerActivity onDestroy")
@@ -1820,10 +1936,12 @@ class PlayerActivity :
     val pendingHandoffReturned = ownsPlaybackSession && restorePendingPlayerHandoff()
     val keepBackgroundPlaybackAlive =
       ownsPlaybackSession && !scriptRuntimeRestartPending && !pipDismissalCommitted &&
-        (pendingHandoffReturned || PlayerLifecyclePolicy.shouldKeepBackgroundPlaybackAliveOnDestroy(
-          backgroundPlaybackEnabled = playbackWasInitialized && isBackgroundPlaybackEnabled(),
-          backgroundPlaybackSessionActive = isBackgroundPlaybackSessionActive,
-        ))
+        (pendingHandoffReturned ||
+          (isBackgroundPlaybackSessionActive && isMiniPlayerEnabled()) ||
+          PlayerLifecyclePolicy.shouldKeepBackgroundPlaybackAliveOnDestroy(
+            backgroundPlaybackEnabled = playbackWasInitialized && isBackgroundPlaybackEnabled(),
+            backgroundPlaybackSessionActive = isBackgroundPlaybackSessionActive,
+          ))
 
 
     runCatching {
@@ -1833,16 +1951,13 @@ class PlayerActivity :
       cancelPlaybackLoadRecovery()
       cancelSystemBarsAutoHide()
       if (playbackWasInitialized && ownsPlaybackSession && !scriptRuntimeRestartPending) saveVideoPlaybackState(fileName, immediate = true)
-      if (playbackWasInitialized && ownsPlaybackSession && !keepBackgroundPlaybackAlive) {
-        reportJellyfinStop()
-      }
 
       if ((isUserFinishing || isFinishing || scriptRuntimeRestartPending) && !keepBackgroundPlaybackAlive) {
         if (serviceBound) {
           runCatching { unbindService(serviceConnection) }
           serviceBound = false
         }
-        if (ownsPlaybackSession) stopService(Intent(this, MediaPlaybackService::class.java))
+        if (ownsPlaybackSession) MediaPlaybackService.requestStop(this)
         mediaPlaybackService = null
       } else if (keepBackgroundPlaybackAlive && serviceBound) {
         // Unbind but keep the service running for background audio
@@ -1860,6 +1975,8 @@ class PlayerActivity :
       }
       cleanupReceivers()
       releaseMediaSession()
+      lastBackgroundThumbnailKey = null
+      lastBackgroundThumbnail = null
     }.onFailure { e ->
       Log.e(TAG, "Error during onDestroy", e)
     }
@@ -1963,6 +2080,13 @@ class PlayerActivity :
                 playlist.indices.any { position -> playlist[position].toString() != queueState.items[position].originalUri }
             if (queueChanged) {
               syncPlaylistFromSession(queueState)
+              if (item != null &&
+                index >= 0 &&
+                item.stableId == mediaIdentifier &&
+                playlist.getOrNull(index)?.toString() == item.originalUri
+              ) {
+                playlistIndex = index
+              }
               viewModel.refreshPlaylistItems()
             }
             if (item == null || index < 0 || index == playlistIndex) return@collect
@@ -2135,9 +2259,6 @@ class PlayerActivity :
         }
       }
 
-      if (!isBackgroundPlaybackSessionActive) {
-        reportJellyfinStop()
-      }
       setReturnIntent()
     }.onFailure { e ->
       Log.e(TAG, "Error during finish", e)
@@ -2267,7 +2388,6 @@ class PlayerActivity :
         }
       }
 
-      reportJellyfinStop()
       setReturnIntent()
     }.onFailure { e ->
       Log.e(TAG, "Error during finishAndRemoveTask", e)
@@ -2387,7 +2507,10 @@ class PlayerActivity :
     // Give it focus ownership on every departure, including ordinary Home/Recents navigation.
     val pausePipOnLock = (isInPictureInPictureMode || PlaybackSession.isPipMode || wasInPipMode || startedBackgroundForPip) &&
       isDeviceScreenOffOrLocked() && playerPreferences.pipPauseOnScreenLock.get()
-    if (isBackgroundPlaybackSessionActive && !pausePipOnLock) MediaPlaybackService.takeAudioOwnershipForDetachedPlayback()
+    if (isBackgroundPlaybackSessionActive && !pausePipOnLock) {
+      abandonAudioFocus()
+      MediaPlaybackService.takeAudioOwnershipForDetachedPlayback()
+    }
 
     super.onStop()
   }
@@ -2465,6 +2588,9 @@ class PlayerActivity :
     if (!mpvInitialized || !ownsPlaybackSession() || !isBackgroundPlaybackSessionActive ||
       isFinishing || isDestroyed || scriptRuntimeRestartPending
     ) return false
+    if (MediaPlaybackService.isTransitioningQueueItem() || PlaybackSession.isStoppingWithPreservedQueue()) {
+      return false
+    }
 
     val playbackState = PlaybackSession.state.value
     if (playbackState.phase != PlaybackPhase.STOPPING &&
@@ -2491,10 +2617,14 @@ class PlayerActivity :
     if (finishStoppedBackgroundPlaybackIfNeeded()) return
     MediaPlaybackService.activityForeground = !isDeviceScreenOffOrLocked()
 
+    attachActivityCallMonitor()
+
     runCatching {
       setupWindowFlags()
       setupSystemUI()
 
+      val activityOwnsFocusContext =
+        !isBackgroundPlaybackSessionActive || MediaPlaybackService.activityForeground || isInPictureInPictureMode
       if (restoreForegroundVideoAndAmbientIfUnlocked()) {
         // Foreground playback owns the session again after unlock or app return.
         if (MediaPlaybackService.isRunning()) endBackgroundPlayback()
@@ -2502,6 +2632,14 @@ class PlayerActivity :
         // The detached service released focus during the handoff; take it back over so a
         // future focus loss (e.g. a phone call) pauses the now-foreground playback.
         if (viewModel.paused != true) requestAudioFocus()
+      } else if (activityOwnsFocusContext && viewModel.paused != true && !holdsAudioFocus) {
+        requestAudioFocus()
+      }
+      if (activityOwnsFocusContext &&
+        viewModel.paused != true &&
+        PlaybackCallMonitor.isCallActive(audioManager)
+      ) {
+        PlaybackSession.setPropertyBoolean("pause", true)
       }
 
       if (!noisyReceiverRegistered) {
@@ -2548,12 +2686,22 @@ class PlayerActivity :
     // safeDrawing insets; changing decor fitting here double-pads audio on older Android versions
     // and has no effect on Android 15+.
     updateKeepScreenOn()
+    applyVideoDisplayRefreshRate()
+  }
+
+  private fun applyVideoDisplayRefreshRate() {
+    if (isFinishing || isDestroyed) return
+    if (isSessionOrIntentAudioMode() || !isInPictureInPictureMode) {
+      app.video.player.utils.device.DeviceFormFactor.preferLowestDisplayRefreshRate(this)
+    }
   }
 
   private fun updateKeepScreenOn(isPaused: Boolean = viewModel.paused == true) {
+    val effectivePaused = isPaused && PlaybackSession.getPropertyBoolean("pause") != false
     val shouldKeepScreenOn =
       externalDisplayManager?.isActive != true &&
-        (!isPaused || playerPreferences.keepScreenOnWhenPaused.get())
+        (!effectivePaused || playerPreferences.keepScreenOnWhenPaused.get())
+    player.keepScreenOn = shouldKeepScreenOn
     if (shouldKeepScreenOn) {
       window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     } else {
@@ -2625,7 +2773,7 @@ class PlayerActivity :
   }
 
   private fun handleSystemBarsVisibility(insets: WindowInsetsCompat) {
-    val isAudio = viewModel.isAudioOnly.value || isKnownAudioLaunch(intent) || isCurrentMediaKnownAudio()
+    val isAudio = isSessionOrIntentAudioMode()
     if (isAudio) {
       cancelSystemBarsAutoHide()
       try {
@@ -2653,7 +2801,7 @@ class PlayerActivity :
   }
 
   private fun shouldAutoHideSystemBars(): Boolean {
-    val isAudio = viewModel.isAudioOnly.value || isKnownAudioLaunch(intent) || isCurrentMediaKnownAudio()
+    val isAudio = isSessionOrIntentAudioMode()
     return !isInPictureInPictureMode &&
       !isAudio &&
       !viewModel.controlsShown.value &&
@@ -2686,7 +2834,7 @@ class PlayerActivity :
     cancelSystemBarsAutoHide()
     if (isInPictureInPictureMode) return
 
-    val isAudio = viewModel.isAudioOnly.value || isKnownAudioLaunch(intent) || isCurrentMediaKnownAudio()
+    val isAudio = isSessionOrIntentAudioMode()
     val controlsVisible = viewModel.controlsShown.value
     val showStatus = isAudio || (controlsVisible && playerPreferences.showSystemStatusBar.get())
     val showNavigation = isAudio || (controlsVisible && playerPreferences.showSystemNavigationBar.get())
@@ -2737,7 +2885,7 @@ class PlayerActivity :
   }
 
   private fun updateStatusBarProtection(insets: WindowInsetsCompat? = ViewCompat.getRootWindowInsets(binding.root)) {
-    val isAudio = viewModel.isAudioOnly.value || isKnownAudioLaunch(intent) || isCurrentMediaKnownAudio()
+    val isAudio = isSessionOrIntentAudioMode()
     val scrimHeight =
       if (!isAudio && !isInPictureInPictureMode &&
         playerPreferences.showSystemStatusBar.get() &&
@@ -2796,7 +2944,17 @@ class PlayerActivity :
 
   private fun attachToCurrentPlaybackSessionIfRequested(sourceIntent: Intent = intent): Boolean {
     if (sourceIntent.action != MediaPlaybackService.ACTION_OPEN_PLAYER) return false
-    return attachToPlaybackSession(sourceIntent)
+    val attached = attachToPlaybackSession(sourceIntent)
+    val pendingReload = PlaybackModeSwitcher.consumePendingVideoReload()
+    if (attached && pendingReload != null) {
+      reloadItemAtCurrentPosition(
+        item = pendingReload.item,
+        ytdlFormat = null,
+        errorContext = "Playback mode switch",
+        positionRestoreOverride = pendingReload.restoreOverride,
+      )
+    }
+    return attached
   }
 
   private fun hasAttachableNotificationSession(): Boolean {
@@ -2865,7 +3023,7 @@ class PlayerActivity :
         val isAudio =
           sourceIntent.getBooleanExtra("is_audio", false) ||
             sourceIntent.getBooleanExtra("media_library_audio", false) ||
-            currentItem.mimeType?.startsWith("audio/") == true
+            currentItem.effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO
         putExtra("is_audio", isAudio)
         putExtra("media_library_audio", isAudio)
         currentItem.networkSource?.let { source ->
@@ -3179,6 +3337,9 @@ class PlayerActivity :
   }
 
   private fun initializePlayerWithRendererFallback(): String? {
+    player.onContentFrameRateChanged = { _ ->
+      runOnUiThread { applyVideoDisplayRefreshRate() }
+    }
     player.forceOpenGlFallback = false
     val firstAttempt = player.initializeCoreSession(filesDir.path, cacheDir.path)
     if (firstAttempt.isSuccess) return null
@@ -3403,7 +3564,7 @@ class PlayerActivity :
         sourceDir = sourceDir,
         destinationDir = shadersDir,
         includeFile = { name -> name.substringAfterLast('.', "").lowercase() in shaderExtensions },
-        protectedNames = Anime4KManager.BUILT_IN_SHADER_FILES,
+        protectedNames = emptySet(),
         deleteMissing = true,
       )
 
@@ -3739,7 +3900,7 @@ class PlayerActivity :
       putExtra(EXTRA_PREPARED_PLAYBACK_TOKEN, token)
       putExtra("playlist_index", index)
       putExtra("title", item.title)
-      putExtra("is_audio", item.declaredMediaKind() == DeclaredPlaybackMediaKind.AUDIO)
+      putExtra("is_audio", item.effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO)
       putExtra(EXTRA_SCRIPT_RUNTIME_RESTART, true)
       putExtra(EXTRA_SCRIPT_RESTORE_MEDIA_ID, item.stableId)
       putExtra(EXTRA_SCRIPT_RESTORE_PAUSED, PlaybackSession.getPropertyBoolean("pause") ?: session.paused)
@@ -3851,7 +4012,20 @@ class PlayerActivity :
     if (!mpvInitialized || !ownsPlaybackSession()) return
     if (!isInPictureInPictureMode && hasWindowFocus()) completePipExpansion()
     restoreForegroundVideoAndAmbientIfUnlocked()
+    val resumedItem = PlaybackSession.state.value.currentItem
+    val ytConfig = youTubeTabStore.config.value
+    if (!isCurrentPlaybackAudio() &&
+      resumedItem != null &&
+      YouTubePlaybackResolver.isYouTubeItem(resumedItem) &&
+      resumedItem.youtubeCaptions.isNotEmpty() &&
+      ytConfig.autoShowSubtitles &&
+      (PlaybackSession.getPropertyInt("sid") ?: 0) > 0
+    ) {
+      PlaybackSession.setPropertyBoolean("sub-visibility", true)
+    }
     updateVolume()
+    updateKeepScreenOn()
+    applyVideoDisplayRefreshRate()
     resumePlaybackAfterScreenUnlockIfNeeded()
     if (!screenUnlockPlaybackController.hasPendingResume()) wasPlayingBeforePause = false
   }
@@ -3873,10 +4047,20 @@ class PlayerActivity :
 
   private fun isMiniPlayerEnabled(): Boolean = isCurrentPlaybackAudio()
 
-  private fun isBackgroundPlaybackEnabled(): Boolean =
-    if (PlaybackSession.state.value.currentItem?.audiobook != null) true
-    else if (isCurrentPlaybackAudio()) audioPreferences.audioBackgroundPlayback.get()
-    else PlaybackSession.isVideoBackgroundPlaybackEnabled()
+  private fun isBackgroundPlaybackEnabled(): Boolean {
+    val item = PlaybackSession.state.value.currentItem
+    if (item?.audiobook != null) return true
+    if (isCurrentPlaybackAudio()) return audioPreferences.audioBackgroundPlayback.get()
+    if (item != null && YouTubePlaybackResolver.isYouTubeItem(item)) {
+      return when (youTubeTabStore.config.value.videoBackgroundBehavior) {
+        app.video.player.data.youtube.YouTubeBackgroundBehavior.BACKGROUND_AUDIO,
+        app.video.player.data.youtube.YouTubeBackgroundBehavior.PIP,
+        -> true
+        app.video.player.data.youtube.YouTubeBackgroundBehavior.PAUSE -> false
+      }
+    }
+    return PlaybackSession.isVideoBackgroundPlaybackEnabled()
+  }
 
   private fun isCurrentPlaybackAudio(): Boolean =
     when (currentDeclaredMediaKind()) {
@@ -3886,7 +4070,7 @@ class PlayerActivity :
     }
 
   private fun currentDeclaredMediaKind(): DeclaredPlaybackMediaKind {
-    val sessionKind = PlaybackSession.state.value.currentItem?.declaredMediaKind()
+    val sessionKind = PlaybackSession.state.value.currentItem?.effectiveMediaKind()
     if (sessionKind != null && sessionKind != DeclaredPlaybackMediaKind.UNKNOWN) return sessionKind
 
     val source = intent.dataString ?: currentPlayableUri ?: fileName
@@ -4391,20 +4575,84 @@ class PlayerActivity :
     ) {
       return false
     }
+    return reloadItemAtCurrentPosition(item = item, ytdlFormat = format, errorContext = "yt-dlp format $format")
+  }
 
-    val duration =
-      PlaybackSession.getPropertyDouble("duration")
-    val position =
-      if (duration != null && duration > 0.0) {
-        PlaybackSession.getPropertyDouble("time-pos")
-      } else {
-        null
-      }
-    val restoreOverride =
-      PlaybackPositionRestoreOverride(
-        positionSeconds = position,
-        paused = PlaybackSession.getPropertyBoolean("pause") ?: session.paused,
+  override fun reloadCurrentYouTubeQuality(qualityIndex: Int): Boolean {
+    val session = PlaybackSession.state.value
+    val item = session.currentItem ?: return false
+    if (session.phase !in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND)) return false
+    val chosen = item.youtubeQualities.getOrNull(qualityIndex) ?: return false
+    if (chosen.label == item.selectedYoutubeQualityLabel && item.playableUri.isNotBlank()) return true
+    val resolvedUrls = youTubeStreamProxy.registerQualityUrls(chosen, item.youtubeAudioTracks)
+    if (!chosen.isAudioOnly && chosen.height > 0 && youTubeTabStore.config.value.rememberQuality) {
+      youTubeTabStore.updateConfig { it.copy(preferredQualityHeight = chosen.height) }
+    }
+    val nextVideoLabel = if (chosen.isAudioOnly) item.preferredYoutubeVideoQualityLabel ?: item.selectedYoutubeQualityLabel else chosen.label
+    val updatedItem =
+      item.copy(
+        playableUri = resolvedUrls.playableUri,
+        externalAudioUrl = resolvedUrls.externalAudioUrl,
+        headers = resolvedUrls.headers,
+        mimeType = if (chosen.isAudioOnly) "audio/*" else "video/*",
+        selectedYoutubeQualityLabel = chosen.label,
+        youtubeAudioTracks = resolvedUrls.audioTracks.ifEmpty { item.youtubeAudioTracks },
+        preferAudioMode = chosen.isAudioOnly,
+        preferredYoutubeVideoQualityLabel = nextVideoLabel,
       )
+    val currentQueue = PlaybackSession.queue.value
+    if (currentQueue.currentIndex in currentQueue.items.indices) {
+      val updatedQueue = currentQueue.items.toMutableList().apply { set(currentQueue.currentIndex, updatedItem) }
+      PlaybackSession.replaceQueue(
+        items = updatedQueue,
+        currentIndex = currentQueue.currentIndex,
+        isExplicitQueue = currentQueue.isExplicitQueue,
+        isM3u = currentQueue.isM3u,
+      )
+    }
+    return reloadItemAtCurrentPosition(
+      item = updatedItem,
+      ytdlFormat = null,
+      errorContext = "YouTube quality ${chosen.label}",
+    )
+  }
+
+  override fun reloadPlaybackItemAtCurrentPosition(item: PlaybackItem): Boolean {
+    val session = PlaybackSession.state.value
+    if (session.phase !in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND)) return false
+    return reloadItemAtCurrentPosition(
+      item = item,
+      ytdlFormat = null,
+      errorContext = "Playback mode switch",
+    )
+  }
+
+  private fun reloadItemAtCurrentPosition(
+    item: PlaybackItem,
+    ytdlFormat: String? = null,
+    errorContext: String,
+    positionRestoreOverride: PlaybackPositionRestoreOverride? = null,
+  ): Boolean {
+    val isAudio = item.effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO
+    intent.setDataAndType(Uri.parse(item.originalUri), item.mimeType ?: if (isAudio) "audio/*" else "video/*")
+    intent.putExtra("is_audio", isAudio)
+    intent.putExtra("media_library_audio", isAudio)
+    val session = PlaybackSession.state.value
+    val restoreOverride =
+      positionRestoreOverride ?: run {
+        val duration = PlaybackSession.getPropertyDouble("duration")
+        val isLiveItem = item.stableId.startsWith("youtube:") && (item.durationSeconds ?: 0) <= 0
+        val position =
+          if (!isLiveItem && duration != null && duration > 0.0) {
+            PlaybackSession.getPropertyDouble("time-pos")
+          } else {
+            null
+          }
+        PlaybackPositionRestoreOverride(
+          positionSeconds = position,
+          paused = PlaybackSession.getPropertyBoolean("pause") ?: session.paused,
+        )
+      }
 
     if (!beginMediaRequest()) return false
     val requestGeneration = mediaRequestGeneration
@@ -4421,13 +4669,13 @@ class PlayerActivity :
             attempt = 0,
             requestGeneration = requestGeneration,
             legacyMediaIdentifier = legacyMediaIdentifier,
-            ytdlFormat = format,
+            ytdlFormat = ytdlFormat,
             positionRestoreOverride = restoreOverride,
           )
         } catch (cancellation: CancellationException) {
           throw cancellation
         } catch (error: Exception) {
-          Log.e(TAG, "Unable to reload yt-dlp format: $format", error)
+          Log.e(TAG, "Unable to reload $errorContext", error)
           withContext(Dispatchers.Main) {
             if (!isCurrentMediaRequest(requestGeneration)) return@withContext
             playWhenFileLoaded = false
@@ -4604,15 +4852,6 @@ class PlayerActivity :
         pipHelper.updatePictureInPictureParams()
       }
     }.onFailure { /* Silently ignore PiP update failures */ }
-
-    jellyfinSessionReporter?.let { reporter ->
-      val currentPosMs = readMpvIntSeconds("time-pos", viewModel.pos ?: 0).toLong() * 1000L
-      reporter.reportPlaybackProgress(
-        positionMs = currentPosMs,
-        isPaused = isPaused,
-        eventName = if (isPaused) "Pause" else "Unpause",
-      )
-    }
   }
 
   /**
@@ -4641,7 +4880,9 @@ class PlayerActivity :
     // position at (or within a couple of seconds of) the known duration is a real end.
     val durationSecs = viewModel.duration ?: 0
     val positionSecs = viewModel.pos ?: 0
-    if (durationSecs > 0 && positionSecs < durationSecs - 2) return
+    val eofToleranceSeconds =
+      if (PlaybackSession.state.value.currentItem?.stableId?.startsWith("youtube:") == true) 5 else 2
+    if (durationSecs > 0 && positionSecs < durationSecs - eofToleranceSeconds) return
     if (fileName.isNotBlank()) saveVideoPlaybackState(fileName, immediate = true)
 
     val isAudiobook = PlaybackSession.state.value.currentItem?.audiobook != null
@@ -4652,8 +4893,13 @@ class PlayerActivity :
       return
     }
 
+    val queueState = PlaybackSession.queue.value
+    val isYouTubePlaylist =
+      queueState.isExplicitQueue &&
+        queueState.items.size > 1 &&
+        queueState.currentItem?.stableId?.startsWith("youtube:") == true
     val isAudio = viewModel.isAudioOnly.value || isKnownAudioLaunch(intent) || isCurrentMediaKnownAudio()
-    val autoplay = isAudiobook || if (isAudio) playerPreferences.autoplayNextAudio.get() else playerPreferences.autoplayNextVideo.get()
+    val autoplay = isAudiobook || isYouTubePlaylist || if (isAudio) playerPreferences.autoplayNextAudio.get() else playerPreferences.autoplayNextVideo.get()
     val repeatAll = repeatMode == RepeatMode.ALL
 
     if (playlist.size > 1 || PlaybackSession.queue.value.isExplicitQueue) {
@@ -4806,7 +5052,6 @@ class PlayerActivity :
         if (pendingVideoParamRefreshRequiresShaderReload) {
           pendingVideoParamRefreshRequiresShaderReload = false
           withContext(playbackRenderDispatcher) {
-            player.applyAnime4KShaders()
             viewModel.restartHdrScreenOutputAndAmbientIfActive()
           }
         }
@@ -4840,6 +5085,7 @@ class PlayerActivity :
         eofAdvanceJob?.cancel()
         eofAdvanceJob = null
         isAdvancingAtEof = false
+        consecutiveYouTubeSkipCount = 0
         isReady = true
         if (playWhenFileLoaded) {
           playWhenFileLoaded = false
@@ -4953,24 +5199,6 @@ class PlayerActivity :
     }
     viewModel.calculateVideoHash(currentUri)
 
-    reportJellyfinStop()
-    // Only a remote server can hold a playback session. A local file has no token, no host and no
-    // reachable Emby/Jellyfin endpoint, so building a reporter for it is dead work on this path.
-    currentUri.takeIf { HttpUtils.isNetworkStream(it) }?.toString()?.let { url ->
-      val tokenFromHeader =
-        networkPlaylistHeaders.getOrNull(playlistIndex)?.get("X-Emby-Token")
-          ?: intent.getStringArrayExtra("headers")?.let { PlaybackHttpHeaders.fromFlatPairs(it)["X-Emby-Token"] }
-      jellyfinSessionReporter =
-        JellyfinSessionReporter.create(
-          url = url,
-          httpClient = networkHttpClient,
-          fallbackToken = tokenFromHeader,
-        )
-      val initialPosMs = readMpvIntSeconds("time-pos", viewModel.pos ?: 0).toLong() * 1000L
-      jellyfinSessionReporter?.reportPlaybackStart(initialPosMs)
-      startJellyfinProgressLoop()
-    }
-
     // Reset AB loop values when video changes
     viewModel.clearABLoop()
 
@@ -4980,8 +5208,35 @@ class PlayerActivity :
 
     setIntentExtras(intent.extras)
 
+    val ytConfig = youTubeTabStore.config.value
+    val isYouTube = YouTubePlaybackResolver.isYouTubeItem(loadedPlaybackItem)
+    val ytCaptions = loadedPlaybackItem.youtubeCaptions
+    val autoSelectYtCaptions =
+      ytCaptions.isNotEmpty() &&
+        !isCurrentPlaybackAudio() &&
+        ytConfig.autoShowSubtitles
+    if (isYouTube && !autoSelectYtCaptions) {
+      PlaybackSession.setPropertyInt("sid", 0)
+      PlaybackSession.setPropertyBoolean("sub-visibility", false)
+    } else if (autoSelectYtCaptions) {
+      PlaybackSession.setPropertyBoolean("sub-visibility", true)
+    }
+
     lifecycleScope.launch(Dispatchers.IO) {
       try {
+        if (YouTubePlaybackResolver.hasExternalAudio(loadedPlaybackItem) && PlaybackSession.isCurrentGeneration(loadGeneration)) {
+          // Attach external adaptive audio before TrackSelector/position restore runs so
+          // resume seeks and initial playback stay synchronized from the first unpause.
+          YouTubePlaybackResolver.attachExternalAudioTracks(loadGeneration, loadedPlaybackItem)
+        }
+        if (ytCaptions.isNotEmpty() && PlaybackSession.isCurrentGeneration(loadGeneration)) {
+          attachYouTubeCaptions(
+            loadGeneration = loadGeneration,
+            captions = ytCaptions,
+            selectFirst = autoSelectYtCaptions,
+          )
+        }
+        if (!PlaybackSession.isCurrentGeneration(loadGeneration)) return@launch
         // Load playback state (will skip track restoration if preferred language configured)
         val hasState =
           loadVideoPlaybackState(
@@ -4990,11 +5245,15 @@ class PlayerActivity :
             loadGeneration = loadGeneration,
             positionRestoreOverride = positionRestoreOverride,
             initialPositionApplied = initialPositionApplied,
+            preserveAutoYouTubeSubtitle = autoSelectYtCaptions,
           )
         if (!PlaybackSession.isCurrentGeneration(loadGeneration)) return@launch
 
         // Apply track selection logic (defaults only apply when no saved state)
         trackSelector.onFileLoaded(hasState)
+        if (autoSelectYtCaptions && PlaybackSession.isCurrentGeneration(loadGeneration)) {
+          PlaybackSession.setPropertyBoolean("sub-visibility", true)
+        }
 
         // Apply default zoom only if there's no saved state
         if (!hasState) {
@@ -5009,14 +5268,6 @@ class PlayerActivity :
         }
       } finally {
         PlaybackSession.completePositionRestore(loadGeneration)
-        val restoredPosMs = readMpvIntSeconds("time-pos", viewModel.pos ?: 0).toLong() * 1000L
-        if (restoredPosMs > 0) {
-          jellyfinSessionReporter?.reportPlaybackProgress(
-            positionMs = restoredPosMs,
-            isPaused = viewModel.paused ?: false,
-            eventName = "TimeUpdate",
-          )
-        }
       }
     }
 
@@ -5074,7 +5325,6 @@ class PlayerActivity :
     lifecycleScope.launch {
       withContext(playbackRenderDispatcher) {
         if (!PlaybackSession.isCurrentGeneration(loadGeneration)) return@withContext
-        player.applyAnime4KShaders()
         viewModel.restartHdrScreenOutputAndAmbientIfActive()
       }
     }
@@ -5125,6 +5375,14 @@ class PlayerActivity :
 
     // Asynchronously fetch better filename from HTTP headers for network streams
     fetchNetworkStreamTitle(loadGeneration, loadedIntent, loadedFileName)
+
+    if (YouTubePlaybackResolver.isYouTubeItem(loadedPlaybackItem) && PlaybackSession.queue.value.items.size > 1) {
+      lifecycleScope.launch(Dispatchers.IO) {
+        if (PlaybackSession.isCurrentGeneration(loadGeneration)) {
+          YouTubePlaybackResolver.prefetchUpcomingQueueItems()
+        }
+      }
+    }
   }
 
   /**
@@ -5253,13 +5511,11 @@ class PlayerActivity :
             Log.e(TAG, "Error updating video metadata in recently played", e)
           }
 
-          if (!isJellyfinLaunchSource(sourceIntent)) {
-            runCatching {
-              networkStreamEntryRepository.saveNormalEntry(
-                canonicalSourceUri = url,
-                fileName = betterFilename,
-              )
-            }
+          runCatching {
+            networkStreamEntryRepository.saveNormalEntry(
+              canonicalSourceUri = url,
+              fileName = betterFilename,
+            )
           }
         }
       } catch (e: Exception) {
@@ -5281,6 +5537,7 @@ class PlayerActivity :
     val borderStyle = subtitlesPreferences.borderStyle.get().value
     val borderSize = subtitlesPreferences.borderSize.get()
     val shadowOffset = subtitlesPreferences.shadowOffset.get()
+    val lineSpacing = subtitlesPreferences.lineSpacing.get()
 
     // Color settings
     val textColor = subtitlesPreferences.textColor.get().toColorHexString()
@@ -5302,6 +5559,7 @@ class PlayerActivity :
     PlaybackSession.setPropertyInt("sub-border-size", borderSize)
     PlaybackSession.setPropertyInt("sub-outline-size", borderSize)
     PlaybackSession.setPropertyInt("sub-shadow-offset", shadowOffset)
+    PlaybackSession.setPropertyInt("sub-line-spacing", lineSpacing)
     PlaybackSession.setPropertyString("sub-color", textColor)
     PlaybackSession.setPropertyString("sub-border-color", borderColor)
     PlaybackSession.setPropertyString("sub-back-color", backgroundColor)
@@ -5410,34 +5668,6 @@ class PlayerActivity :
     }
   }
 
-  private fun startJellyfinProgressLoop() {
-    jellyfinProgressJob?.cancel()
-    jellyfinProgressJob =
-      lifecycleScope.launch {
-        while (isActive) {
-          delay(10000) // Report progress every 10 seconds
-          val reporter = jellyfinSessionReporter ?: continue
-          val currentPosMs = readMpvIntSeconds("time-pos", viewModel.pos ?: 0).toLong() * 1000L
-          val isPaused = viewModel.paused ?: false
-          reporter.reportPlaybackProgress(
-            positionMs = currentPosMs,
-            isPaused = isPaused,
-            eventName = "TimeUpdate",
-          )
-        }
-      }
-  }
-
-  private fun reportJellyfinStop() {
-    jellyfinProgressJob?.cancel()
-    jellyfinProgressJob = null
-    jellyfinSessionReporter?.let { reporter ->
-      val currentPosMs = readMpvIntSeconds("time-pos", viewModel.pos ?: 0).toLong() * 1000L
-      reporter.reportPlaybackStop(currentPosMs)
-      jellyfinSessionReporter = null
-    }
-  }
-
   private fun capturePlaybackStateSnapshot(mediaTitle: String): PlaybackStateSnapshot? {
     // Use the save-specific identifier so a save fired mid-transition (when mediaIdentifier
     // already points at the incoming item but MPV still reports the outgoing item's position)
@@ -5504,12 +5734,71 @@ class PlayerActivity :
     return state
   }
 
+  private fun attachYouTubeCaptions(
+    loadGeneration: Long,
+    captions: List<app.video.player.data.youtube.YouTubeCaptionTrack>,
+    selectFirst: Boolean,
+  ) {
+    val preferredLangs =
+      subtitlesPreferences.preferredLanguages
+        .get()
+        .split(",")
+        .map { it.trim().lowercase() }
+        .filter { it.isNotEmpty() }
+    val deviceLang = java.util.Locale.getDefault().language.lowercase()
+    val orderedCaptions =
+      captions
+        .sortedWith(
+          compareByDescending<app.video.player.data.youtube.YouTubeCaptionTrack> { track ->
+            val code = track.languageCode.lowercase()
+            preferredLangs.any { pref ->
+              code == pref || code.startsWith("$pref-") ||
+                (pref == "eng" && (code == "en" || code.startsWith("en-"))) ||
+                (pref == "hin" && (code == "hi" || code.startsWith("hi-")))
+            }
+          }.thenByDescending {
+            it.languageCode.equals(deviceLang, ignoreCase = true) ||
+              it.languageCode.lowercase().startsWith("$deviceLang-")
+          }.thenByDescending {
+            it.languageCode.startsWith("en", ignoreCase = true)
+          }.thenBy { it.isAutoGenerated },
+        )
+        .take(24)
+
+    orderedCaptions.forEachIndexed { index, track ->
+      if (!PlaybackSession.isCurrentGeneration(loadGeneration)) return
+      val proxiedSubUrl =
+        youTubeStreamProxy.registerStream(
+          url = track.url,
+          userAgent = track.userAgent,
+          mimeType = "text/vtt",
+          useAuthCookies = track.useAuthCookies,
+        )
+      val flag = if (index == 0 && selectFirst) "select" else "auto"
+      PlaybackSession.commandForGeneration(
+        loadGeneration,
+        "sub-add",
+        proxiedSubUrl,
+        flag,
+        track.label.ifBlank { track.languageCode.ifBlank { "Captions" } },
+        track.languageCode,
+      )
+    }
+    if (selectFirst && PlaybackSession.isCurrentGeneration(loadGeneration)) {
+      PlaybackSession.setPropertyBoolean("sub-visibility", true)
+    } else if (!selectFirst && PlaybackSession.isCurrentGeneration(loadGeneration)) {
+      PlaybackSession.setPropertyInt("sid", 0)
+      PlaybackSession.setPropertyBoolean("sub-visibility", false)
+    }
+  }
+
   private suspend fun loadVideoPlaybackState(
     identifier: String,
     legacyIdentifier: String?,
     loadGeneration: Long,
     positionRestoreOverride: PlaybackPositionRestoreOverride?,
     initialPositionApplied: Boolean,
+    preserveAutoYouTubeSubtitle: Boolean = false,
   ): Boolean {
     if (identifier.isBlank() || !PlaybackSession.isCurrentGeneration(loadGeneration)) {
       return false
@@ -5541,7 +5830,11 @@ class PlayerActivity :
           }
         }
       }
-      applyPlaybackState(state, restoreAudioTrack = positionRestoreOverride == null)
+      applyPlaybackState(
+        state = state,
+        restoreAudioTrack = positionRestoreOverride == null,
+        preserveAutoYouTubeSubtitle = preserveAutoYouTubeSubtitle,
+      )
 
       if (!PlaybackSession.isCurrentGeneration(loadGeneration)) return@runCatching false
 
@@ -5566,6 +5859,7 @@ class PlayerActivity :
   private suspend fun applyPlaybackState(
     state: PlaybackStateEntity?,
     restoreAudioTrack: Boolean,
+    preserveAutoYouTubeSubtitle: Boolean = false,
   ) {
     if (state == null) return
 
@@ -5583,11 +5877,15 @@ class PlayerActivity :
     }
 
     // Restore explicit selections as well as "off" so mpv's pre-load language choice cannot
-    // override a saved manual choice.
+    // override a saved manual choice (unless YouTube auto-subtitles just selected a track and DB had no selection).
     val restoredSid = state.sid.takeIf { it > 0 } ?: -1
-    if (player.sid != restoredSid) {
-      player.sid = restoredSid
-      if (restoredSid > 0) Log.d(TAG, "Restored primary subtitle track: $restoredSid (user selection)")
+    if (restoredSid > 0 || !preserveAutoYouTubeSubtitle) {
+      if (player.sid != restoredSid) {
+        player.sid = restoredSid
+        if (restoredSid > 0) Log.d(TAG, "Restored primary subtitle track: $restoredSid (user selection)")
+      }
+    } else if (player.sid > 0) {
+      PlaybackSession.setPropertyBoolean("sub-visibility", true)
     }
 
     val restoredSecondarySid = state.secondarySid.takeIf { it > 0 } ?: -1
@@ -6170,7 +6468,13 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
             return@launch
           }
 
-          val resolvedPlayableUri = playableUri
+          val resolvedPlayableUri =
+            requestedQueueItem?.playableUri
+              ?.takeIf {
+                it.isNotBlank() &&
+                  it != requestedQueueItem.originalUri &&
+                  playableUri == requestedQueueItem.originalUri
+              } ?: playableUri
           val resolvedOriginalUri = requestedSource
           val resolvedFileName = requestedFileName
           val resolvedMediaIdentifier = requestedMediaIdentifier
@@ -6205,30 +6509,53 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
                   ?.takeIf { it > 0 },
               )
 
-          // Prepare YouTube artwork and the cookie jar in load order, before invoking mpv.
-          val itemWithArtwork =
-            if (HttpUtils.isYouTubeUrl(resolvedOriginalUri)) {
-              val metadata = HttpUtils.fetchYouTubeMetadata(resolvedOriginalUri)
-              if (metadata != null) item.copy(
-                title = if (HttpUtils.isLikelyJunkTitle(item.title)) metadata.title else item.title,
-                artist = item.artist?.takeIf { it.isNotBlank() } ?: metadata.author,
-                artworkUri = item.artworkUri?.takeIf { it.isNotBlank() } ?: metadata.thumbnailUrl,
-              ) else item
-            } else if (item.artworkUri.isNullOrBlank() && HttpUtils.isMusicStreamingUrl(resolvedOriginalUri)) {
-              val artwork = HttpUtils.fetchMusicStreamingArtwork(resolvedOriginalUri)
-              if (!artwork.isNullOrBlank()) item.copy(artworkUri = artwork) else item
-            } else if (isCurrentPlaybackAudio() && (item.artworkUri.isNullOrBlank() || item.artworkUri.startsWith("content://"))) {
-              val cachedArt = thumbnailRepository.onlineMusicArtworkRepository.getCachedArtworkFile(
-                pathOrUri = item.originalUri,
-                title = item.title,
-                artist = item.artist,
-              )?.let { Uri.fromFile(it).toString() }
-              if (!cachedArt.isNullOrBlank()) item.copy(artworkUri = cachedArt) else item
+          val isYouTubeQueueItem =
+            requestedQueueItem != null && YouTubePlaybackResolver.isYouTubeItem(requestedQueueItem)
+          val resolvedItemBase =
+            if (isYouTubeQueueItem) {
+              when (val result = YouTubePlaybackResolver.resolveQueueItemIfNeeded(this@PlayerActivity, item)) {
+                is YouTubePlaybackResolveResult.Resolved -> result.item
+                is YouTubePlaybackResolveResult.Unavailable -> {
+                  ensureCurrentMediaRequest(requestGeneration)
+                  if ((playlist.size > 1 || PlaybackSession.queue.value.isExplicitQueue) &&
+                    PlaybackSession.hasNext() &&
+                    consecutiveYouTubeSkipCount < MAX_YOUTUBE_PLAYLIST_SKIPS
+                  ) {
+                    consecutiveYouTubeSkipCount++
+                    withContext(Dispatchers.Main) {
+                      if (!isCurrentMediaRequest(requestGeneration)) return@withContext
+                      viewModel.showToast(getString(R.string.toast_playback_load_failed))
+                      playNextQueueItem()
+                    }
+                    return@launch
+                  }
+                  throw IllegalStateException(result.reason)
+                }
+              }
             } else {
               item
             }
+
+          // Prepare artwork and cookie jar in load order, before invoking mpv.
+          val itemWithArtwork =
+            if (HttpUtils.isYouTubeUrl(resolvedOriginalUri)) {
+              resolvedItemBase
+            } else if (resolvedItemBase.artworkUri.isNullOrBlank() && HttpUtils.isMusicStreamingUrl(resolvedOriginalUri)) {
+              val artwork = HttpUtils.fetchMusicStreamingArtwork(resolvedOriginalUri)
+              if (!artwork.isNullOrBlank()) resolvedItemBase.copy(artworkUri = artwork) else resolvedItemBase
+            } else if (isCurrentPlaybackAudio() && (resolvedItemBase.artworkUri.isNullOrBlank() || resolvedItemBase.artworkUri.startsWith("content://"))) {
+              val cachedArt = thumbnailRepository.onlineMusicArtworkRepository.getCachedArtworkFile(
+                pathOrUri = resolvedItemBase.originalUri,
+                title = resolvedItemBase.title,
+                artist = resolvedItemBase.artist,
+              )?.let { Uri.fromFile(it).toString() }
+              if (!cachedArt.isNullOrBlank()) resolvedItemBase.copy(artworkUri = cachedArt) else resolvedItemBase
+            } else {
+              resolvedItemBase
+            }
+          val finalPlayableUri = itemWithArtwork.playableUri
           val cookieSource =
-            sequenceOf(resolvedPlayableUri, resolvedOriginalUri)
+            sequenceOf(finalPlayableUri, resolvedOriginalUri)
               .firstOrNull { value -> value.startsWith("http://", true) || value.startsWith("https://", true) }
           if (cookieSource != null) {
             androidCookieJar
@@ -6236,8 +6563,24 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
               .onFailure { error -> Log.w(TAG, "Failed to prepare playback cookies", error) }
           }
           ensureCurrentMediaRequest(requestGeneration)
+          withContext(Dispatchers.Main) {
+            ensureCurrentMediaRequest(requestGeneration)
+            currentPlayableUri = finalPlayableUri
+            val isResolvedAudio = itemWithArtwork.effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO
+            intent.type = itemWithArtwork.mimeType ?: if (isResolvedAudio) "audio/*" else intent.type
+            intent.putExtra("is_audio", isResolvedAudio)
+            intent.putExtra("media_library_audio", isResolvedAudio)
+            val ytTitle = itemWithArtwork.title
+            if (!ytTitle.isNullOrBlank() && itemWithArtwork.stableId.startsWith("youtube:")) {
+              fileName = ytTitle
+            }
+          }
           if (requestedQueueItem == null) {
             commitMediaRequest(requestGeneration) { PlaybackSession.replaceQueue(listOf(itemWithArtwork), 0) }
+          } else if (itemWithArtwork != requestedQueueItem) {
+            commitMediaRequest(requestGeneration) {
+              PlaybackSession.updateQueueItemAt(requestedPlaylistIndex, itemWithArtwork)
+            }
           }
           issuePlaybackLoad(
             item = itemWithArtwork,
@@ -6338,6 +6681,30 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
       }
       ensureCurrentMediaRequest(requestGeneration)
     }
+    val youtubeChaptersFile =
+      withContext(Dispatchers.IO) {
+        val chapters =
+          item.youtubeChapters
+            .ifEmpty {
+              if (item.youtubeDescription.isNotBlank()) {
+                app.video.player.data.youtube.YouTubeChapterParser.parse(
+                  description = item.youtubeDescription,
+                  durationSeconds = item.durationSeconds ?: 0,
+                )
+              } else {
+                emptyList()
+              }
+            }
+        if (chapters.size >= 2) {
+          runCatching {
+            val file = java.io.File(cacheDir, "yt_chapters_${item.stableId.hashCode()}.ffmeta")
+            file.writeText(app.video.player.data.youtube.YouTubeChapterParser.toFfMetadata(chapters))
+            file.absolutePath
+          }.getOrNull().orEmpty()
+        } else {
+          ""
+        }
+      }
     val generation =
       PlaybackSession.load(
           item = item,
@@ -6355,6 +6722,7 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
                 if (requiresYtdlp && ytdlFormat != null) {
                   PlaybackSession.setPropertyString("ytdl-format", ytdlFormat)
                 }
+                PlaybackSession.setPropertyString("chapters-file", youtubeChaptersFile)
                 nativeLoad()
               }
             }
@@ -6464,8 +6832,21 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
           ) {
             return@launch
           }
+          val itemForRetry =
+            if (YouTubePlaybackResolver.isYouTubeItem(request.item)) {
+              when (val resolved = YouTubePlaybackResolver.resolveQueueItemIfNeeded(this@PlayerActivity, request.item, forceRefresh = true)) {
+                is YouTubePlaybackResolveResult.Resolved -> {
+                  val idx = PlaybackSession.queue.value.currentIndex
+                  if (idx >= 0) PlaybackSession.updateQueueItemAt(idx, resolved.item)
+                  resolved.item
+                }
+                is YouTubePlaybackResolveResult.Unavailable -> throw IllegalStateException(resolved.reason)
+              }
+            } else {
+              request.item
+            }
           issuePlaybackLoad(
-            item = request.item,
+            item = itemForRetry,
             attempt = request.attempt + 1,
             requestGeneration = request.requestGeneration,
             legacyMediaIdentifier = request.legacyMediaIdentifier,
@@ -6499,6 +6880,14 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
     viewModel.onVideoLoadCompleted()
     viewModel.showToast(getString(R.string.toast_playback_load_failed))
     Log.e(TAG, "Media load failed after recovery: $message")
+    if (YouTubePlaybackResolver.isYouTubeItem(request.item) &&
+      (playlist.size > 1 || PlaybackSession.queue.value.isExplicitQueue) &&
+      PlaybackSession.hasNext() &&
+      consecutiveYouTubeSkipCount < MAX_YOUTUBE_PLAYLIST_SKIPS
+    ) {
+      consecutiveYouTubeSkipCount++
+      playNextQueueItem()
+    }
   }
 
   private fun cancelPlaybackLoadRecovery() {
@@ -6541,6 +6930,7 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
     viewModel.setAmbientPipActive(isInPictureInPictureMode)
     if (isInPictureInPictureMode) setVideoAmbientPresentationActive(false)
     pipHelper.onPictureInPictureModeChanged(isInPictureInPictureMode)
+    updateKeepScreenOn()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
       val showWhenLocked = isInPictureInPictureMode && !playerPreferences.pipPauseOnScreenLock.get()
       setShowWhenLocked(showWhenLocked)
@@ -6782,7 +7172,7 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
       return
     }
     val item = PlaybackSession.state.value.currentItem ?: PlaybackSession.queue.value.currentItem
-    val isAudio = isAudioHint || item?.declaredMediaKind() == DeclaredPlaybackMediaKind.AUDIO
+    val isAudio = isAudioHint || item?.effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO
     val target =
       if (isAudio) {
         PlayerOrientationPolicy.forAudioPreference(audioPreferences.audioOrientation.get())
@@ -7439,7 +7829,7 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
           serviceBound = false
           return
         }
-        mediaPlaybackService = binder.getService()
+        mediaPlaybackService = binder.getService() ?: return
         serviceBound = true
         Log.d(TAG, "Service connected")
         syncBackgroundPlaybackService(updateThumbnail = true)
@@ -7497,13 +7887,24 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
   }
 
   private fun startBackgroundPlaybackInternal(bindToActivity: Boolean): Boolean {
-    if (fileName.isBlank() || !isReady) {
+    if (isFinishing || isDestroyed || isUserFinishing) {
+      Log.d(TAG, "Skipping background playback start during Activity teardown")
+      return false
+    }
+    val sessionPhase = PlaybackSession.state.value.phase
+    val hasActiveAudioHandoff =
+      isMiniPlayerEnabled() &&
+        PlaybackSession.isInitialized &&
+        PlaybackSession.state.value.currentItem != null &&
+        sessionPhase in setOf(PlaybackPhase.LOADING, PlaybackPhase.READY, PlaybackPhase.BACKGROUND)
+    if (fileName.isBlank() || (!isReady && !hasActiveAudioHandoff)) {
       Log.w(TAG, "Cannot start background playback: video not ready")
       return false
     }
 
     // Prevent starting service multiple times
     if (bindToActivity && serviceBound && mediaPlaybackService?.isForegroundReady() == true) {
+      mediaPlaybackService?.setPlaylistInfo(isAudio = isCurrentPlaybackAudio())
       setActivityMediaSessionActive(false)
       Log.d(TAG, "Service already bound, skipping start")
       return true
@@ -7533,10 +7934,10 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
       }
 
     try {
-      startForegroundService(intent)
+      MediaPlaybackService.startForegroundCompat(this, intent)
       if (bindToActivity && !serviceBound) {
         if (!bindService(intent, serviceConnection, BIND_AUTO_CREATE)) {
-          stopService(intent)
+          MediaPlaybackService.requestStop(this)
           setActivityMediaSessionActive(true)
           Log.e(TAG, "Playback service rejected the bind request")
           return false
@@ -7638,13 +8039,8 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
       serviceBound = false
     }
 
-    // Stop the service which will trigger its onDestroy and cleanup
-    try {
-      stopService(Intent(this, MediaPlaybackService::class.java))
-      Log.d(TAG, "Stop service command sent")
-    } catch (e: Exception) {
-      Log.e(TAG, "Error stopping service", e)
-    }
+    // Stop the service without racing an in-flight startForegroundService request.
+    MediaPlaybackService.requestStop(this)
 
     mediaPlaybackService = null
     if (handoffToActivity) {
@@ -7655,7 +8051,18 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
 
   /** Toggles video background playback without changing the audio-player setting. */
   fun toggleBackgroundPlayback() {
-    val enabled = !PlaybackSession.isVideoBackgroundPlaybackEnabled()
+    val currentItem = PlaybackSession.state.value.currentItem
+    val isYouTubeVideo =
+      currentItem != null &&
+        YouTubePlaybackResolver.isYouTubeItem(currentItem) &&
+        !isCurrentPlaybackAudio()
+    val enabled =
+      if (isYouTubeVideo) {
+        youTubeTabStore.config.value.videoBackgroundBehavior !=
+          app.video.player.data.youtube.YouTubeBackgroundBehavior.BACKGROUND_AUDIO
+      } else {
+        !PlaybackSession.isVideoBackgroundPlaybackEnabled()
+      }
 
     if (enabled && !shouldShowPlaybackNotification()) {
       Toast
@@ -7668,6 +8075,19 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
     }
 
     PlaybackSession.setVideoBackgroundPlaybackEnabled(enabled)
+    if (isYouTubeVideo) {
+      youTubeTabStore.updateConfig { cfg ->
+        cfg.copy(
+          videoBackgroundBehavior =
+            if (enabled) {
+              app.video.player.data.youtube.YouTubeBackgroundBehavior.BACKGROUND_AUDIO
+            } else {
+              app.video.player.data.youtube.YouTubeBackgroundBehavior.PAUSE
+            },
+        )
+      }
+      pipHelper.updatePictureInPictureParams()
+    }
 
     if (enabled) {
       ensureNotificationAccessForPlayback(allowUserPrompt = true)
@@ -7695,6 +8115,12 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
       BackgroundPlaybackStartResult.PendingPermission -> pendingBackgroundTransition = true
       BackgroundPlaybackStartResult.Blocked -> {
         PlaybackSession.setVideoBackgroundPlaybackEnabled(false)
+        if (isYouTubeVideo) {
+          youTubeTabStore.updateConfig {
+            it.copy(videoBackgroundBehavior = app.video.player.data.youtube.YouTubeBackgroundBehavior.PAUSE)
+          }
+          pipHelper.updatePictureInPictureParams()
+        }
         isBackgroundPlaybackSessionActive = false
         pendingBackgroundTransition = false
       }
@@ -7748,11 +8174,16 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
     isBackgroundPlaybackSessionActive = true
     pendingBackNavigationBackgroundTransition = false
     markPlaybackInBackground()
+    if (isMiniPlayerEnabled()) {
+      PlayerSheetTransitions.holdCollapsed(PlaybackSession.state.value.currentItem?.stableId)
+    }
     if (returnToBrowserAfterMinimize && isTaskRoot) {
-      startActivity(
-        Intent(this, app.video.player.MainActivity::class.java)
-          .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-      )
+      val launchIntent =
+        packageManager.getLaunchIntentForPackage(packageName)?.apply {
+          addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        } ?: Intent(this, app.video.player.MainActivity::class.java)
+          .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      startActivity(launchIntent)
     }
     isUserFinishing = true
     finish()
@@ -7952,7 +8383,6 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
     if (saveCurrentPlaybackState && fileName.isNotBlank()) {
       // A later lifecycle save for the incoming item must not cancel this outgoing-item write.
       saveVideoPlaybackState(fileName, immediate = true)
-      reportJellyfinStop()
     }
 
     val uri = playlist[index]
@@ -7971,12 +8401,20 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
     // Update playlist index
     playlistIndex = index
     PlaybackSession.selectQueueItem(index)
+    if (saveCurrentPlaybackState) {
+      // Silence and stop the outgoing track immediately before async resolution/loading begins.
+      PlaybackSession.stop(clearQueue = false)
+    }
     viewModel.calculateVideoHash(uri)
 
+    val queueItem = PlaybackSession.queue.value.items.getOrNull(index)
+
     // Extract and set the new file name
-    fileName = getPlaylistItemByIndex(index)?.fileName?.takeIf { it.isNotBlank() }
-      ?: networkTitle
-      ?: getFileNameFromUri(uri)
+    fileName =
+      queueItem?.title?.takeIf { it.isNotBlank() && queueItem.stableId.startsWith("youtube:") }
+        ?: getPlaylistItemByIndex(index)?.fileName?.takeIf { it.isNotBlank() }
+        ?: networkTitle
+        ?: getFileNameFromUri(uri)
     // Generate new media identifier for playback state
     legacyMediaIdentifier =
       if (networkFilePath != null && resolvedNetworkConnectionId != null) {
@@ -7987,11 +8425,12 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
         PlaybackIdentity.forUri(uri.toString())
       }
     mediaIdentifier =
-      if (networkFilePath != null && resolvedNetworkConnectionId != null) {
-        buildNetworkMediaIdentifier(resolvedNetworkConnectionId, networkFilePath)
-      } else {
-        getMediaIdentifierFromUri(uri, fileName)
-      }
+      queueItem?.stableId?.takeIf { it.startsWith("youtube:") }
+        ?: if (networkFilePath != null && resolvedNetworkConnectionId != null) {
+          buildNetworkMediaIdentifier(resolvedNetworkConnectionId, networkFilePath)
+        } else {
+          getMediaIdentifierFromUri(uri, fileName)
+        }
 
     // Set HTTP headers (including referer) for network streams
     setHttpHeadersForUri(uri)
@@ -8049,7 +8488,7 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
   }
 
   private fun syncBackgroundPlaybackService(updateThumbnail: Boolean) {
-    if (!ownsPlaybackSession()) return
+    if (isFinishing || isDestroyed || isUserFinishing || !ownsPlaybackSession()) return
     if (mediaPlaybackService == null && isBackgroundPlaybackEnabled() && isReady && fileName.isNotBlank()) {
       startBackgroundPlayback(allowUserPrompt = false)
     }
@@ -8078,7 +8517,7 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
     )
     // Mirror playlist state into the service so the notification tap-intent can restore it
     service.setPlaylistInfo(isAudio = isCurrentPlaybackAudio())
-    service.setChapters(viewModel.chapters.value.map { ChapterNode(time = it.start, title = it.name) })
+    service.setChapters(viewModel.sourceChapters.value.map { ChapterNode(time = it.start, title = it.name) })
 
     if (!updateThumbnail || !isReady || thumbnailKey.isBlank()) return
     if (thumbnailKey == lastBackgroundThumbnailKey || thumbnailKey == pendingBackgroundThumbnailKey) return
@@ -8281,7 +8720,7 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
         app.video.player.ui.browser.music.SongPlayCountTracker.recordPlay(applicationContext, filePath)
       }
 
-      if (HttpUtils.isNetworkStream(uri) && !isJellyfinLaunchSource(intent)) {
+      if (HttpUtils.isNetworkStream(uri)) {
         val streamTitle = videoTitle?.takeIf { !HttpUtils.isLikelyJunkTitle(it) } ?: resolvedName
         if (!HttpUtils.isLikelyJunkTitle(streamTitle)) {
           runCatching {
@@ -8304,9 +8743,6 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
       Log.e(TAG, "Error saving recently played for playlist item", e)
     }
   }
-
-  private fun isJellyfinLaunchSource(sourceIntent: Intent): Boolean =
-    sourceIntent.getStringExtra("launch_source") == "jellyfin_stream"
 
   /** Generates one collision-resistant identifier without including network credentials. */
   private fun getMediaIdentifier(
@@ -8931,7 +9367,8 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
    * Publish background ownership on Home too, so the service can take audio focus in onStartCommand.
    */
   private fun markPlaybackInBackground() {
-    if (!isReady || fileName.isBlank()) return
+    val activeAudioHandoff = isMiniPlayerEnabled() && PlaybackSession.isInitialized && PlaybackSession.state.value.currentItem != null
+    if ((!isReady && !activeAudioHandoff) || fileName.isBlank()) return
     PlaybackSession.markBackground()
     isInBackgroundPlayback = true
     Log.d(TAG, "Background playback preserves the audio timeline while detached video is suspended")
@@ -9004,6 +9441,7 @@ private suspend fun restorePlaybackPosition(state: PlaybackStateEntity?, loadGen
     private const val PLAYBACK_LOAD_RETRY_DELAY_MS = 200L
     private const val PLAYBACK_LOAD_ERROR_SETTLE_MS = 300L
     private const val MAX_PLAYBACK_LOAD_RETRIES = 1
+    private const val MAX_YOUTUBE_PLAYLIST_SKIPS = 3
     private const val POST_FIRST_FRAME_IO_DELAY_MS = 2_000L
     private const val DEFERRED_MPV_ASSET_SYNC_DELAY_MS = 5_000L
     private const val LOCKED_CONTROLS_DOUBLE_BACK_TIMEOUT_MS = 2_000L

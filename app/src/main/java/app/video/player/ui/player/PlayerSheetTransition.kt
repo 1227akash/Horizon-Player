@@ -255,6 +255,15 @@ internal object PlayerSheetTransitions {
 
   /** The expanded player as it last looked at rest, so expansion grows into real content. */
   private var cachedFull: PlayerSheetAnchor? = null
+  private val memoryTrimListener = app.video.player.utils.memory.MemoryTrimListener { evict ->
+    if (evict) {
+      cachedFull = null
+    }
+  }
+
+  init {
+    app.video.player.utils.memory.BitmapMemoryCaches.registerListener(memoryTrimListener)
+  }
   private val pendingReleases = mutableSetOf<PlayerSheetCapture>()
   private val handler = Handler(Looper.getMainLooper())
   private var timeout: Runnable? = null
@@ -334,7 +343,7 @@ internal object PlayerSheetTransitions {
   fun captureBrowser() {
     if (drag != null || motion?.host == PlayerSheetDestination.FULL) return
     // Video uses the native window transition; no full-browser GPU snapshot is needed there.
-    if (PlaybackSession.state.value.currentItem?.declaredMediaKind() == DeclaredPlaybackMediaKind.VIDEO) return
+    if (PlaybackSession.state.value.currentItem?.effectiveMediaKind() == DeclaredPlaybackMediaKind.VIDEO) return
     browserBackdrop = backdrop?.frozen()?.takeIf { it.snapshot != null }
     // A hidden mini player still holds its last recording, so this also works mid-expansion.
     browserMini = miniAnchor?.takeIf { it.capture?.isRecorded == true }?.frozen()?.takeIf { it.snapshot != null }

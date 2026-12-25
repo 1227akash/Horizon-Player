@@ -2,10 +2,15 @@
 
 package app.video.player.ui.player.controls.components
 
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.setValue
+import app.video.player.preferences.preference.collectAsState
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.util.LruCache
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -75,10 +80,15 @@ internal fun PlaybackFormatBadgeRow(
   val inkEdge = if (liquidGlassActive() || backgroundLevel < 0.45f) {
     (if (foreground.luminance() < 0.45f) Color.White else Color.Black).copy(alpha = 0.7f)
   } else Color.Unspecified
+  val context = androidx.compose.ui.platform.LocalContext.current
+  val audioPreferences: app.video.player.preferences.AudioPreferences = org.koin.compose.koinInject()
+  val bitPerfectEnabled by audioPreferences.bitPerfectAudio.collectAsState()
+  var showAudioInfoDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
   Surface(
     shape = BadgeRailShape,
     color = surfaceColor.copy(alpha = backgroundLevel.coerceIn(0.25f, 0.92f)),
-    modifier = modifier,
+    modifier = modifier.clickable { showAudioInfoDialog = true },
   ) {
     MediaFormatBadges(
       badges = badges,
@@ -87,6 +97,73 @@ internal fun PlaybackFormatBadgeRow(
       foreground = foreground,
       background = surfaceColor,
       inkEdge = inkEdge,
+    )
+  }
+
+  if (showAudioInfoDialog) {
+    val outputInfo by androidx.compose.runtime.produceState<Triple<String?, String, String>?>(
+      initialValue = null,
+      context,
+    ) {
+      value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val dac = app.video.player.audio.UsbDacMonitor.getConnectedDacName(context)
+        val probe = app.video.player.audio.InternalDirectStream.probe(2)
+        val route =
+          if (probe != null && probe.usable) {
+            "${probe.sampleRateHz} Hz • ${probe.channelCount} ch • Exclusive${if (probe.mmap) " (MMAP)" else ""}"
+          } else {
+            "Standard Android Audio"
+          }
+        val suffix =
+          if (probe != null && probe.usable) {
+            " • Exclusive${if (probe.mmap) " MMAP" else ""}"
+          } else {
+            ""
+          }
+        Triple(dac, route, suffix)
+      }
+    }
+    val dacName = outputInfo?.first
+    val routeText = outputInfo?.second ?: "Probing hardware route..."
+    val exclusiveSuffix = outputInfo?.third.orEmpty()
+    androidx.compose.material3.AlertDialog(
+      onDismissRequest = { showAudioInfoDialog = false },
+      title = { androidx.compose.material3.Text("Audio & DAC Info") },
+      text = {
+        androidx.compose.foundation.layout.Column(
+          modifier = Modifier.animateContentSize(),
+          verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+        ) {
+          androidx.compose.material3.Text(
+            "Output Device: ${dacName ?: "Internal Speaker (No USB DAC)"}",
+          )
+          androidx.compose.material3.Text(
+            "Bit-Perfect Mode: ${if (bitPerfectEnabled) "ON" else "OFF"}",
+          )
+          androidx.compose.material3.Text(
+            "Hardware Route: $routeText",
+          )
+          androidx.compose.material3.HorizontalDivider()
+          androidx.compose.material3.Text(
+            "Signal Path",
+            style = MaterialTheme.typography.titleSmall,
+          )
+          androidx.compose.material3.Text(
+            "1. Source: Local Lossless Decoder",
+          )
+          androidx.compose.material3.Text(
+            "2. Processing: ${if (bitPerfectEnabled) "Bypassed (Bit-Perfect)" else "Android Mixer / DSP"}",
+          )
+          androidx.compose.material3.Text(
+            "3. Output: ${dacName ?: "Internal Speaker"}$exclusiveSuffix",
+          )
+        }
+      },
+      confirmButton = {
+        androidx.compose.material3.TextButton(onClick = { showAudioInfoDialog = false }) {
+          androidx.compose.material3.Text("Close")
+        }
+      },
     )
   }
 }

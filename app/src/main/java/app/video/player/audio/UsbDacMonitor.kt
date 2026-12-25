@@ -1,0 +1,592 @@
+package app.video.player.audio
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.hardware.usb.UsbManager
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.AudioMixerAttributes
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import app.video.player.R
+import app.video.player.preferences.AudioPreferences
+import app.video.player.ui.player.PlaybackSession
+import com.decent.usbaudio.UsbAudioDevice
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Monitors USB DAC connections via [AudioManager.registerAudioDeviceCallback].
+ * Prompts the user with an Accept / Refuse dialog in the foreground or an interactive
+ * notification in the background (Accept / Refuse / Turn On / Turn Off) instead of silently
+ * auto-enabling [AudioPreferences.bitPerfectAudio], and requests USB host permission when enabled.
+ */
+class UsbDacMonitor(
+  context: Context,
+  private val audioPreferences: AudioPreferences,
+) {
+  private val appContext = context.applicationContext
+  private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+  private val notificationManager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val _isUsbDacConnected = MutableStateFlow(false)
+  val isUsbDacConnected: StateFlow<Boolean> = _isUsbDacConnected.asStateFlow()
+  @Volatile
+  private var lastPermissionRequestedDeviceId: Int? = null
+  private val permissionRequestInFlight = AtomicBoolean(false)
+  @Volatile
+  private var pendingPromptDacName: String? = null
+  private var currentActivityRef: WeakReference<Activity>? = null
+  private var activePromptDialog: AlertDialog? = null
+  private var receiverRegistered = false
+  private val recheckDisconnectRunnable = Runnable {
+    if (!isAnyUsbDacConnected()) {
+      handleDacDisconnected()
+    }
+  }
+
+  private val usbDetachReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      if (intent?.action != UsbManager.ACTION_USB_DEVICE_DETACHED) return
+      // Physical unplug: bypass suppressDacEventsUntilMs because the cable is actually gone.
+      val usbAudio = runCatching { UsbAudioDevice.getInstance(appContext) }.getOrNull()
+      val hasUsbHostDac = runCatching { usbAudio?.findUsbAudioDevice() != null }.getOrDefault(false)
+      if (!hasUsbHostDac) {
+        handleDacDisconnected()
+      } else {
+        mainHandler.removeCallbacks(recheckDisconnectRunnable)
+        mainHandler.postDelayed(recheckDisconnectRunnable, 300L)
+      }
+    }
+  }
+
+  private val actionReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      when (intent?.action) {
+        ACTION_ACCEPT -> {
+          pendingPromptDacName = null
+          dismissDialogOnly()
+          audioPreferences.bitPerfectAutoEnabled.set(true)
+          audioPreferences.autoEqEnabled.set(false)
+          audioPreferences.bitPerfectAudio.set(true)
+          PlaybackSession.onBitPerfectToggled(true)
+          if (hasConnectedUsbDac()) {
+            showActiveToggleNotification(getConnectedDacName(appContext) ?: "USB DAC")
+          } else {
+            cancelNotification()
+          }
+        }
+        ACTION_REFUSE -> {
+          pendingPromptDacName = null
+          dismissDialogOnly()
+          audioPreferences.bitPerfectAutoEnabled.set(false)
+          cancelNotification()
+        }
+        ACTION_TURN_OFF -> {
+          pendingPromptDacName = null
+          dismissDialogOnly()
+          audioPreferences.bitPerfectAutoEnabled.set(false)
+          audioPreferences.bitPerfectAudio.set(false)
+          PlaybackSession.onBitPerfectToggled(false)
+          if (hasConnectedUsbDac()) {
+            showOffToggleNotification(getConnectedDacName(appContext) ?: "USB DAC")
+          } else {
+            cancelNotification()
+          }
+        }
+      }
+    }
+  }
+
+  private val callback = object : AudioDeviceCallback() {
+    override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+      if (SystemClock.elapsedRealtime() < BitPerfectAudioManager.suppressDacEventsUntilMs) return
+      if (addedDevices.any { it.isUsbDacSink() }) {
+        val wasConnected = _isUsbDacConnected.value
+        _isUsbDacConnected.value = true
+        val dacName = getConnectedDacName(appContext) ?: "USB DAC"
+        if (audioPreferences.bitPerfectAudio.get()) {
+          clearPrompt()
+          requestUsbHostPermissionIfNeeded()
+          showActiveToggleNotification(dacName)
+        } else if (!wasConnected) {
+          pendingPromptDacName = dacName
+          showPendingPromptIfPossible()
+        }
+      }
+    }
+
+    override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+      val now = SystemClock.elapsedRealtime()
+      val suppressUntil = BitPerfectAudioManager.suppressDacEventsUntilMs
+      if (now < suppressUntil) {
+        // Re-check once the suppression window expires so a real unplug during pause/switch
+        // still clears the notification and auto-enabled Bit-Perfect state.
+        mainHandler.removeCallbacks(recheckDisconnectRunnable)
+        mainHandler.postDelayed(recheckDisconnectRunnable, (suppressUntil - now + 150L).coerceAtLeast(150L))
+        return
+      }
+      val stillConnected = hasConnectedUsbDac()
+      _isUsbDacConnected.value = stillConnected
+      if (!stillConnected) {
+        handleDacDisconnected()
+      }
+    }
+  }
+
+  private fun isAnyUsbDacConnected(): Boolean {
+    if (hasConnectedUsbDac()) return true
+    return runCatching { UsbAudioDevice.getInstance(appContext).findUsbAudioDevice() != null }
+      .getOrDefault(false)
+  }
+
+  private fun handleDacDisconnected() {
+    mainHandler.removeCallbacks(recheckDisconnectRunnable)
+    _isUsbDacConnected.value = false
+    clearPrompt()
+    cancelNotification()
+    lastPermissionRequestedDeviceId = null
+    permissionRequestInFlight.set(false)
+    if (audioPreferences.bitPerfectAutoEnabled.get()) {
+      audioPreferences.bitPerfectAutoEnabled.set(false)
+      audioPreferences.bitPerfectAudio.set(false)
+      PlaybackSession.onBitPerfectToggled(false)
+    }
+  }
+
+  fun start() {
+    ensureNotificationChannel()
+    if (!receiverRegistered) {
+      val filter = IntentFilter().apply {
+        addAction(ACTION_ACCEPT)
+        addAction(ACTION_REFUSE)
+        addAction(ACTION_TURN_OFF)
+      }
+      ContextCompat.registerReceiver(appContext, actionReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+      ContextCompat.registerReceiver(
+        appContext,
+        usbDetachReceiver,
+        IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED),
+        ContextCompat.RECEIVER_NOT_EXPORTED,
+      )
+      receiverRegistered = true
+    }
+    val manager = audioManager ?: return
+    manager.registerAudioDeviceCallback(callback, mainHandler)
+    scope.launch {
+      val connected = hasConnectedUsbDac()
+      _isUsbDacConnected.value = connected
+      if (connected) {
+        val dacName = getConnectedDacName(appContext) ?: "USB DAC"
+        if (audioPreferences.bitPerfectAudio.get()) {
+          requestUsbHostPermissionIfNeeded()
+          showActiveToggleNotification(dacName)
+        } else {
+          pendingPromptDacName = dacName
+          showPendingPromptIfPossible()
+        }
+      } else if (audioPreferences.bitPerfectAutoEnabled.get()) {
+        audioPreferences.bitPerfectAutoEnabled.set(false)
+        audioPreferences.bitPerfectAudio.set(false)
+      }
+    }
+    // If the user enables Bit-Perfect while a DAC is already connected (e.g. from the Accept
+    // popup, the notification, the audio player 3-dot menu, or Settings), request USB host
+    // permission right away and keep the toggle notification in sync.
+    scope.launch {
+      // Skip the initial emission from Preference.changes() so start() does not overwrite the
+      // Accept / Refuse prompt with the "Turn On" toggle notification.
+      audioPreferences.bitPerfectAudio.changes().drop(1).collect { enabled ->
+        if (_isUsbDacConnected.value && hasConnectedUsbDac()) {
+          val dacName = getConnectedDacName(appContext) ?: "USB DAC"
+          if (enabled) {
+            clearPrompt()
+            requestUsbHostPermissionIfNeeded()
+            showActiveToggleNotification(dacName)
+          } else if (pendingPromptDacName == null) {
+            showOffToggleNotification(dacName)
+          }
+        } else {
+          cancelNotification()
+        }
+      }
+    }
+  }
+
+  fun stop() {
+    mainHandler.removeCallbacks(recheckDisconnectRunnable)
+    clearPrompt()
+    cancelNotification()
+    if (receiverRegistered) {
+      runCatching { appContext.unregisterReceiver(actionReceiver) }
+      runCatching { appContext.unregisterReceiver(usbDetachReceiver) }
+      receiverRegistered = false
+    }
+    audioManager?.unregisterAudioDeviceCallback(callback)
+  }
+
+  fun onActivityResumed(activity: Activity) {
+    currentActivityRef = WeakReference(activity)
+    if (!isAnyUsbDacConnected()) {
+      handleDacDisconnected()
+      return
+    }
+    if (pendingPromptDacName != null && !audioPreferences.bitPerfectAudio.get()) {
+      showPendingPromptIfPossible()
+    }
+  }
+
+  fun onActivityPaused(activity: Activity) {
+    if (currentActivityRef?.get() === activity) {
+      currentActivityRef = null
+      dismissDialogOnly()
+      val dacName = pendingPromptDacName
+      if (dacName != null && hasConnectedUsbDac() && !audioPreferences.bitPerfectAudio.get()) {
+        showPromptNotification(dacName)
+      }
+    }
+  }
+
+  private fun clearPrompt() {
+    pendingPromptDacName = null
+    dismissDialogOnly()
+  }
+
+  private fun dismissDialogOnly() {
+    mainHandler.post {
+      runCatching { activePromptDialog?.dismiss() }
+      activePromptDialog = null
+    }
+  }
+
+  private fun showPendingPromptIfPossible() {
+    mainHandler.post {
+      val dacName = pendingPromptDacName ?: return@post
+      if (audioPreferences.bitPerfectAudio.get()) {
+        pendingPromptDacName = null
+        showActiveToggleNotification(dacName)
+        return@post
+      }
+      val activity = currentActivityRef?.get()
+      if (activity == null || activity.isFinishing || activity.isDestroyed) {
+        // App is in the background: Android forbids background AlertDialogs, so surface an
+        // interactive notification with Accept / Refuse actions instead.
+        showPromptNotification(dacName)
+        return@post
+      }
+      if (activePromptDialog?.isShowing == true) return@post
+
+      // Foreground dialog will be visible; dismiss any duplicate prompt notification.
+      cancelNotification()
+
+      val isNight =
+        (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+          Configuration.UI_MODE_NIGHT_YES
+      val theme =
+        if (isNight) {
+          android.R.style.Theme_DeviceDefault_Dialog_Alert
+        } else {
+          android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
+        }
+      val highlightColor =
+        if (isNight) Color.parseColor("#FFB74D") else Color.parseColor("#C65100")
+
+      val message = SpannableStringBuilder().apply {
+        append("$dacName is connected.\n\n")
+        append("Enable Bit-Perfect Audio to bypass Android resampling? ")
+        append("Select Refuse to keep standard audio output.\n\n")
+        append("Bit-Perfect playback stays active in the background using a keep-alive media session.\n\n")
+        val hintStart = length
+        append("⚠ Important: Pause playback here before playing a video in another app (YouTube, browser, etc.) so audio switches over properly.")
+        setSpan(StyleSpan(Typeface.BOLD), hintStart, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(ForegroundColorSpan(highlightColor), hintStart, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      }
+
+      val dialog = AlertDialog.Builder(activity, theme)
+        .setTitle("USB DAC Detected")
+        .setMessage(message)
+        .setPositiveButton("Accept") { _, _ ->
+          pendingPromptDacName = null
+          activePromptDialog = null
+          audioPreferences.bitPerfectAutoEnabled.set(true)
+          audioPreferences.autoEqEnabled.set(false)
+          audioPreferences.bitPerfectAudio.set(true)
+          PlaybackSession.onBitPerfectToggled(true)
+          showActiveToggleNotification(dacName)
+        }
+        .setNegativeButton("Refuse") { _, _ ->
+          pendingPromptDacName = null
+          activePromptDialog = null
+          audioPreferences.bitPerfectAutoEnabled.set(false)
+          cancelNotification()
+        }
+        .setOnCancelListener {
+          pendingPromptDacName = null
+          activePromptDialog = null
+        }
+        .create()
+
+      activePromptDialog = dialog
+      runCatching { dialog.show() }.onFailure { activePromptDialog = null }
+    }
+  }
+
+  private fun ensureNotificationChannel() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val manager = notificationManager ?: return
+    if (manager.getNotificationChannel(PROMPT_CHANNEL_ID) == null) {
+      val promptChannel = NotificationChannel(
+        PROMPT_CHANNEL_ID,
+        "USB DAC Prompts",
+        NotificationManager.IMPORTANCE_HIGH,
+      ).apply {
+        description = "Accept / Refuse prompt when a USB DAC is connected in the background"
+        setSound(null, null)
+        enableVibration(true)
+        setShowBadge(false)
+      }
+      manager.createNotificationChannel(promptChannel)
+    }
+    if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+      val toggleChannel = NotificationChannel(
+        CHANNEL_ID,
+        "USB DAC Bit-Perfect",
+        NotificationManager.IMPORTANCE_LOW,
+      ).apply {
+        description = "Quick Turn On / Turn Off toggle for USB DAC Bit-Perfect Audio"
+        setSound(null, null)
+        enableVibration(false)
+        setShowBadge(false)
+      }
+      manager.createNotificationChannel(toggleChannel)
+    }
+  }
+
+  private fun canPostNotifications(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+    return ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) ==
+      PackageManager.PERMISSION_GRANTED
+  }
+
+  private fun actionPendingIntent(action: String, requestCode: Int): PendingIntent {
+    val intent = Intent(action).setPackage(appContext.packageName)
+    return PendingIntent.getBroadcast(
+      appContext,
+      requestCode,
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+  }
+
+  private fun launchAppPendingIntent(): PendingIntent? {
+    val launchIntent = appContext.packageManager.getLaunchIntentForPackage(appContext.packageName) ?: return null
+    launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    return PendingIntent.getActivity(
+      appContext,
+      REQ_OPEN_APP,
+      launchIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+  }
+
+  private fun showPromptNotification(dacName: String) {
+    if (!canPostNotifications()) {
+      Log.e(TAG, "Cannot post USB DAC prompt notification: POST_NOTIFICATIONS denied")
+      return
+    }
+    ensureNotificationChannel()
+    val manager = notificationManager ?: return
+    val notification = NotificationCompat.Builder(appContext, PROMPT_CHANNEL_ID)
+      .setSmallIcon(R.drawable.ic_launcher_monochrome)
+      .setContentTitle("USB DAC Detected: $dacName")
+      .setContentText("Enable Bit-Perfect Audio? Tap Accept or Refuse.")
+      .setStyle(
+        NotificationCompat.BigTextStyle().bigText(
+          "Enable Bit-Perfect Audio to bypass Android resampling.\n" +
+            "Important: Pause playback here before playing a video in another app (YouTube/browser) for proper audio.",
+        ),
+      )
+      .setCategory(NotificationCompat.CATEGORY_STATUS)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setDefaults(NotificationCompat.DEFAULT_VIBRATE)
+      .setOngoing(false)
+      .setAutoCancel(false)
+      .setOnlyAlertOnce(false)
+      .setContentIntent(launchAppPendingIntent())
+      .addAction(0, "Accept", actionPendingIntent(ACTION_ACCEPT, REQ_ACCEPT))
+      .addAction(0, "Refuse", actionPendingIntent(ACTION_REFUSE, REQ_REFUSE))
+      .build()
+    runCatching { manager.notify(NOTIFICATION_ID, notification) }
+      .onFailure { Log.e(TAG, "Failed to post USB DAC prompt notification", it) }
+  }
+
+  private fun showActiveToggleNotification(dacName: String) {
+    if (!canPostNotifications()) return
+    ensureNotificationChannel()
+    val manager = notificationManager ?: return
+    val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
+      .setSmallIcon(R.drawable.ic_launcher_monochrome)
+      .setContentTitle("Bit-Perfect Audio ON • $dacName")
+      .setContentText("Pause here before playing videos in other apps for proper audio.")
+      .setStyle(
+        NotificationCompat.BigTextStyle().bigText(
+          "Bit-Perfect Audio is ON for $dacName.\n" +
+            "Important: Pause playback here before playing a video in another app (YouTube/browser) for proper audio.",
+        ),
+      )
+      .setPriority(NotificationCompat.PRIORITY_LOW)
+      .setSilent(true)
+      .setOngoing(false)
+      .setOnlyAlertOnce(true)
+      .setContentIntent(launchAppPendingIntent())
+      .addAction(0, "Turn Off", actionPendingIntent(ACTION_TURN_OFF, REQ_TURN_OFF))
+      .build()
+    runCatching { manager.notify(NOTIFICATION_ID, notification) }
+  }
+
+  private fun showOffToggleNotification(dacName: String) {
+    if (!canPostNotifications()) return
+    ensureNotificationChannel()
+    val manager = notificationManager ?: return
+    val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
+      .setSmallIcon(R.drawable.ic_launcher_monochrome)
+      .setContentTitle("Bit-Perfect Audio OFF • $dacName")
+      .setContentText("Using standard Android audio output. Tap Turn On to enable Bit-Perfect.")
+      .setPriority(NotificationCompat.PRIORITY_LOW)
+      .setSilent(true)
+      .setOngoing(false)
+      .setOnlyAlertOnce(true)
+      .setContentIntent(launchAppPendingIntent())
+      .addAction(0, "Turn On", actionPendingIntent(ACTION_ACCEPT, REQ_ACCEPT))
+      .build()
+    runCatching { manager.notify(NOTIFICATION_ID, notification) }
+  }
+
+  private fun cancelNotification() {
+    runCatching { notificationManager?.cancel(NOTIFICATION_ID) }
+  }
+
+  private fun hasConnectedUsbDac(): Boolean {
+    val devices = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) ?: return false
+    return devices.any { it.isUsbDacSink() }
+  }
+
+  private fun requestUsbHostPermissionIfNeeded() {
+    if (!audioPreferences.bitPerfectAudio.get()) return
+    scope.launch {
+      runCatching {
+        val usbAudio = UsbAudioDevice.getInstance(appContext)
+        // UsbManager.deviceList can briefly lag behind AudioManager.onAudioDevicesAdded.
+        var usbDev = usbAudio.findUsbAudioDevice()
+        if (usbDev == null) {
+          delay(400L)
+          usbDev = usbAudio.findUsbAudioDevice()
+        }
+        if (usbDev == null) {
+          delay(600L)
+          usbDev = usbAudio.findUsbAudioDevice()
+        }
+        val target = usbDev ?: return@runCatching
+        if (usbAudio.hasPermission(target)) {
+          PlaybackSession.onUsbPermissionGranted()
+          return@runCatching
+        }
+        if (lastPermissionRequestedDeviceId == target.deviceId) return@runCatching
+        if (!permissionRequestInFlight.compareAndSet(false, true)) return@runCatching
+        lastPermissionRequestedDeviceId = target.deviceId
+        usbAudio.requestPermission(target) { granted ->
+          permissionRequestInFlight.set(false)
+          if (granted) {
+            PlaybackSession.onUsbPermissionGranted()
+          } else {
+            // Allow retrying on the next plug-in / toggle.
+            lastPermissionRequestedDeviceId = null
+          }
+        }
+      }.onFailure {
+        permissionRequestInFlight.set(false)
+      }
+    }
+  }
+
+  private fun AudioDeviceInfo.isUsbDacSink(): Boolean {
+    if (!isSink) return false
+    if (type == AudioDeviceInfo.TYPE_USB_DEVICE) return true
+    if (type != AudioDeviceInfo.TYPE_USB_HEADSET) return false
+    // Many USB-C DACs (e.g., Cayin RU3, ColorOS/OxygenOS dongles) report as TYPE_USB_HEADSET.
+    // Treat them as a USB DAC if they support >48 kHz (or arbitrary) sample rates, advertise
+    // BIT_PERFECT mixer attributes on Android 14+, or expose a UAC streaming interface.
+    val rates = sampleRates
+    if (rates.isEmpty() || rates.any { it > 48_000 }) return true
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      val supportsBitPerfect = runCatching {
+        audioManager?.getSupportedMixerAttributes(this)
+          ?.any { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT } == true
+      }.getOrDefault(false)
+      if (supportsBitPerfect) return true
+    }
+    return runCatching { UsbAudioDevice.getInstance(appContext).findUsbAudioDevice() != null }
+      .getOrDefault(false)
+  }
+
+  companion object {
+    private const val TAG = "UsbDacMonitor"
+    private const val PROMPT_CHANNEL_ID = "usb_dac_bit_perfect_prompt"
+    private const val CHANNEL_ID = "usb_dac_bit_perfect"
+    private const val NOTIFICATION_ID = 4207
+    private const val ACTION_ACCEPT = "app.video.player.action.USB_DAC_ACCEPT"
+    private const val ACTION_REFUSE = "app.video.player.action.USB_DAC_REFUSE"
+    private const val ACTION_TURN_OFF = "app.video.player.action.USB_DAC_TURN_OFF"
+    private const val REQ_ACCEPT = 4201
+    private const val REQ_REFUSE = 4202
+    private const val REQ_TURN_OFF = 4203
+    private const val REQ_OPEN_APP = 4204
+
+    fun getConnectedDacName(context: Context): String? {
+      val manager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+      val outputs = manager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
+      val dac =
+        outputs.firstOrNull { it.isSink && it.type == AudioDeviceInfo.TYPE_USB_DEVICE }
+          ?: outputs.firstOrNull { it.isSink && it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
+          ?: outputs.firstOrNull { it.isSink && it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY }
+      if (dac != null) {
+        return dac.productName?.toString()?.takeIf { it.isNotBlank() } ?: "USB DAC"
+      }
+      return runCatching {
+        UsbAudioDevice.getInstance(context).findUsbAudioDevice()?.productName?.takeIf { it.isNotBlank() }
+      }.getOrNull()
+    }
+  }
+}

@@ -1,5 +1,7 @@
 package app.video.player.ui.mediainfo
 
+import app.video.player.ui.components.AppTooltipIconButton
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +44,7 @@ fun MediaInfoBottomSheet(
   onDismiss: () -> Unit,
   colorizeBadges: Boolean = true,
 ) {
+  @Suppress("DEPRECATION")
   val sheetState = rememberModalBottomSheetState(
     skipPartiallyExpanded = false,
   )
@@ -209,7 +212,12 @@ private fun InfoRow(
       )
     }
     if (onCopy != null) {
-      IconButton(onClick = onCopy, modifier = Modifier.size(32.dp)) {
+      AppTooltipIconButton(
+        tooltipTitle = "Copy",
+        tooltipDescription = "Copy $label to clipboard",
+        onClick = onCopy,
+        modifier = Modifier.size(32.dp),
+      ) {
         Icon(
           imageVector = Icons.RoundedFilled.ContentCopy,
           contentDescription = "Copy",

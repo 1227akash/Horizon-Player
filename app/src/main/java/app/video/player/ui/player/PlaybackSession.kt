@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Surface
+import app.video.player.audio.BitPerfectLocalAudioPlayer
 import app.video.player.data.network.proxy.NetworkStreamingProxy
 import app.video.player.data.network.proxy.XtreamStreamingProxy
 import app.video.player.domain.network.NetworkPlaybackUri
@@ -58,7 +59,10 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
 import kotlin.concurrent.withLock
+import kotlin.concurrent.write
 
 data class PlaybackSessionState(
   val phase: PlaybackPhase = PlaybackPhase.UNINITIALIZED,
@@ -133,19 +137,23 @@ class PlaybackProperty<T> internal constructor(
 object PlaybackSession : MPVLib.EventObserver {
   private const val TAG = "PlaybackSession"
   private const val SPATIAL_AUDIO_LABEL = "horizonplayer-spatial"
+  private const val BALANCE_AUDIO_LABEL = "horizonplayer-balance"
   // Increase side/mid ratio without adding peak gain: each row's absolute weights sum to 1.
   private const val SPATIAL_AUDIO_FILTER =
     "@horizonplayer-spatial:lavfi=[pan=stereo|c0=0.85*c0-0.15*c1|c1=0.85*c1-0.15*c0]"
   private var spatialAudioObserverStarted = false
   private var appliedSpatialFilter: String? = null
+  private var appliedBalanceFilter: String? = null
   private val nativeEvents = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
   private var nativeObserver: NativeEventObserver? = null
 
   private class NativeEventObserver : MPVLib.EventObserver {
     private fun enqueue(action: () -> Unit) {
       nativeEvents.launch {
-        nativeLock.withLock {
-          if (nativeObserver === this@NativeEventObserver) action()
+        nativeLifecycleLock.read {
+          stateLock.withLock {
+            if (nativeObserver === this@NativeEventObserver) action()
+          }
         }
       }
     }
@@ -235,7 +243,15 @@ object PlaybackSession : MPVLib.EventObserver {
     val generation: Long,
   )
 
-  private val nativeLock = ReentrantLock(true)
+  /**
+   * Write-locked only during native core creation/destruction; read-locked around active-core
+   * [MPVLib] calls so concurrent commands or property reads never block [stateLock] or each other.
+   */
+  private val nativeLifecycleLock = ReentrantReadWriteLock()
+  /** Guards Kotlin-side session, queue, and surface state. Never hold across blocking `MPVLib.command`. */
+  private val stateLock = ReentrantLock(true)
+  /** Serializes `load` and `stop` native sequences without blocking [stateLock]. */
+  private val loadStopLock = ReentrantLock(true)
   private val audioPreferences by lazy {
     org.koin.java.KoinJavaComponent.get<AudioPreferences>(AudioPreferences::class.java)
   }
@@ -265,11 +281,23 @@ object PlaybackSession : MPVLib.EventObserver {
   internal fun videoBackgroundPlaybackId(playbackState: PlaybackSessionState): String? =
     playbackState.currentItem?.takeUnless { it.audiobook != null || it.isDefinitelyAudioOnly() }?.stableId
 
-  fun isVideoBackgroundPlaybackEnabled(): Boolean =
-    audioPreferences.getVideoBackgroundPlayback(videoBackgroundPlaybackId(_state.value))
+  fun isVideoBackgroundPlaybackEnabled(): Boolean {
+    val current = _state.value
+    val item = current.currentItem
+    if (item != null && YouTubePlaybackResolver.isYouTubeItem(item) && !item.isDefinitelyAudioOnly()) {
+      val behavior =
+        runCatching {
+          org.koin.core.context.GlobalContext.get().get<app.video.player.data.youtube.YouTubeTabStore>().config.value.videoBackgroundBehavior
+        }.getOrNull()
+      if (behavior != null) {
+        return behavior != app.video.player.data.youtube.YouTubeBackgroundBehavior.PAUSE
+      }
+    }
+    return audioPreferences.getVideoBackgroundPlayback(videoBackgroundPlaybackId(current))
+  }
 
   fun setVideoBackgroundPlaybackEnabled(enabled: Boolean) {
-    nativeLock.withLock {
+    stateLock.withLock {
       audioPreferences.setVideoBackgroundPlayback(videoBackgroundPlaybackId(_state.value), enabled)
     }
   }
@@ -286,9 +314,172 @@ object PlaybackSession : MPVLib.EventObserver {
     _videoPanY.value = y
   }
 
-  @Volatile
-  private var initialized = false
-  private var nativeCoreReady = false
+  @Volatile private var bitPerfectPlayer: BitPerfectLocalAudioPlayer? = null
+  @Volatile private var bitPerfectActive = false
+  @Volatile private var bitPerfectUsingUserspaceUsb = false
+  @Volatile private var bitPerfectGeneration = 0L
+  @Volatile private var bitPerfectDurationSec: Double? = null
+  @Volatile private var bitPerfectPositionSec = 0.0
+  @Volatile private var bitPerfectSampleRate: Int? = null
+  @Volatile private var bitPerfectChannelCount: Int? = null
+  @Volatile private var bitPerfectFormat: String? = null
+  @Volatile private var bitPerfectCodec: String? = null
+  @Volatile private var bitPerfectBitsPerSample: String? = null
+  @Volatile private var bitPerfectEofReached = false
+  @Volatile private var bitPerfectLastObserverEmitMs = 0L
+
+  val isBitPerfectActive: Boolean
+    get() = bitPerfectActive
+
+  private fun stopBitPerfectLocked(keepUsbWarm: Boolean = false) {
+    bitPerfectActive = false
+    bitPerfectUsingUserspaceUsb = false
+    bitPerfectGeneration = 0L
+    bitPerfectDurationSec = null
+    bitPerfectPositionSec = 0.0
+    bitPerfectSampleRate = null
+    bitPerfectChannelCount = null
+    bitPerfectFormat = null
+    bitPerfectCodec = null
+    bitPerfectBitsPerSample = null
+    bitPerfectEofReached = false
+    bitPerfectLastObserverEmitMs = 0L
+    // Keep the reusable player instance so the next play() joins its teardown job before
+    // opening the USB device again.
+    if (keepUsbWarm) {
+      bitPerfectPlayer?.prepareForNextTrack()
+    } else {
+      bitPerfectPlayer?.stop()
+    }
+  }
+
+  fun setBitPerfectVolume(volumeNormalized: Float) {
+    bitPerfectPlayer?.setVolume(volumeNormalized)
+  }
+
+  /**
+   * Switches the currently active local audio track between Bit-Perfect direct output and
+   * standard libmpv playback immediately without losing playback position.
+   */
+  fun onBitPerfectToggled(enabled: Boolean) {
+    if (enabled) {
+      onUsbPermissionGranted()
+      return
+    }
+    val reload =
+      stateLock.withLock {
+        if (!initialized || !bitPerfectActive) return@withLock null
+        val current = _state.value
+        val item = current.currentItem ?: return@withLock null
+        if (current.phase !in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND, PlaybackPhase.LOADING)) {
+          return@withLock null
+        }
+        Triple(item, bitPerfectPositionSec.coerceAtLeast(0.0), desiredPaused)
+      } ?: return
+    val (item, posSec, wasPaused) = reload
+    Log.i(TAG, "Bit-Perfect disabled; switching active audio back to libmpv at ${posSec}s")
+    nativeEvents.launch(Dispatchers.IO) {
+      val gen =
+        load(
+          item = item,
+          restoreSavedPosition = false,
+          initialPositionSeconds = posSec,
+        )
+      if (gen > 0L && wasPaused) {
+        setPausedForGeneration(gen, true)
+      }
+    }
+  }
+
+  /**
+   * Called by [app.video.player.audio.UsbDacMonitor] when USB host permission is granted.
+   * Seamlessly switches an active local audio track onto the userspace USB DAC driver so the
+   * user never has to unplug and replug on first connection.
+   */
+  fun onUsbPermissionGranted() {
+    val reload =
+      stateLock.withLock {
+        if (!initialized || !audioPreferences.bitPerfectAudio.get()) return@withLock null
+        val current = _state.value
+        val item = current.currentItem ?: return@withLock null
+        if (!item.isDefinitelyAudioOnly()) return@withLock null
+        if (current.phase !in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND, PlaybackPhase.LOADING)) {
+          return@withLock null
+        }
+        if (bitPerfectActive && bitPerfectUsingUserspaceUsb) return@withLock null
+        val uri = item.playableUri
+        if (HttpUtils.isNetworkStream(Uri.parse(uri)) ||
+          uri.startsWith("smb://", ignoreCase = true) ||
+          uri.startsWith("ftp://", ignoreCase = true)
+        ) {
+          return@withLock null
+        }
+        val posSec =
+          if (bitPerfectActive) {
+            bitPerfectPositionSec
+          } else {
+            runCatching { MPVLib.getPropertyDouble("time-pos") }.getOrNull() ?: 0.0
+          }
+        Triple(item, posSec.coerceAtLeast(0.0), desiredPaused)
+      } ?: return
+    val (item, posSec, wasPaused) = reload
+    Log.i(TAG, "USB DAC permission granted; switching active audio to userspace USB driver at ${posSec}s")
+    nativeEvents.launch(Dispatchers.IO) {
+      val gen =
+        load(
+          item = item,
+          restoreSavedPosition = false,
+          initialPositionSeconds = posSec,
+        )
+      if (gen > 0L && wasPaused) {
+        setPausedForGeneration(gen, true)
+      }
+    }
+  }
+
+  private fun handleBitPerfectSeekLocked(command: Array<out String>): Double? {
+    if (!bitPerfectActive) return null
+    if (command.firstOrNull() != "seek") return null
+    val target = command.getOrNull(1)?.toDoubleOrNull() ?: return null
+    val flags = command.getOrNull(2)?.split('+') ?: listOf("relative")
+    val duration = bitPerfectDurationSec ?: 0.0
+    val targetSec =
+      when {
+        "absolute-percent" in flags && duration > 0.0 -> (target / 100.0) * duration
+        "absolute" in flags -> target
+        else -> bitPerfectPositionSec + target
+      }.coerceIn(0.0, duration.takeIf { it > 0.0 } ?: Double.MAX_VALUE)
+    bitPerfectEofReached = false
+    bitPerfectPositionSec = targetSec
+    bitPerfectPlayer?.seekTo((targetSec * 1000.0).toLong())
+    propDouble.emit("time-pos", targetSec)
+    if (duration > 0.0) propDouble.emit("time-remaining", (duration - targetSec).coerceAtLeast(0.0))
+    propBoolean.emit("eof-reached", false)
+    return targetSec
+  }
+
+  private fun notifyBitPerfectSeekObservers(targetSec: Double) {
+    val snapshot = observerSnapshot()
+    snapshot.forEach { observer ->
+      runCatching {
+        observer.eventProperty("eof-reached", false)
+        observer.eventProperty("time-pos", targetSec)
+      }
+    }
+  }
+
+  private fun notifyBitPerfectPauseObservers(paused: Boolean, positionSec: Double) {
+    val snapshot = observerSnapshot()
+    snapshot.forEach { observer ->
+      runCatching {
+        observer.eventProperty("time-pos", positionSec)
+        observer.eventProperty("pause", paused)
+      }
+    }
+  }
+
+  @Volatile private var initialized = false
+  @Volatile private var nativeCoreReady = false
 
   private var pendingEofSeekGeneration: Long? = null
   private var applicationContext: Context? = null
@@ -304,7 +495,9 @@ object PlaybackSession : MPVLib.EventObserver {
   private var activeNetworkStream: NetworkStreamRegistration? = null
   private val auxiliaryNetworkStreams = linkedMapOf<String, NetworkStreamRegistration>()
   private var suspendedVideoTrack: SuspendedVideoTrack? = null
+  private var audioModeSuspendedVideoTrack: Int? = null
   private var deferredVideoSelectionGeneration: Long? = null
+  private var pendingAudioToVideoKeyframeSyncGeneration: Long? = null
   private var pendingStopClearQueue = false
   private var supersededStopGeneration = 0L
   private var desiredPaused = true
@@ -331,6 +524,7 @@ object PlaybackSession : MPVLib.EventObserver {
   @Volatile var sleepTimerEndOfTrack: Boolean = false
   private val ambientTransformProperties = setOf("video-zoom", "video-pan-x", "video-pan-y")
   private var streamingOptionsApplied = false
+  private var appliedStreamLavfLoopback: Boolean? = null
   private var appliedUserAgent: String? = null
   private var defaultHttpHeaderFields: String? = null
   private var appliedHttpHeaderFields: String? = null
@@ -340,7 +534,7 @@ object PlaybackSession : MPVLib.EventObserver {
     get() = initialized
 
   fun invalidateCoreConfiguration() {
-    nativeLock.withLock { activeCoreConfigurationKey = null }
+    stateLock.withLock { activeCoreConfigurationKey = null }
   }
 
 
@@ -348,27 +542,29 @@ object PlaybackSession : MPVLib.EventObserver {
  * Whether a core built for [currentKey] must be recreated for a changed user-script selection.
  *
  * [AdvancedPreferences.USER_SCRIPTS_DISABLED] can never mismatch: [initialize] stores that exact
- * key for a core created with scripts off, so this answers `false` without taking [nativeLock].
+ * key for a core created with scripts off, so this answers `false` without taking [stateLock].
  * The open path calls this on the main thread before the core exists, where acquiring the lock
  * would contend with the MPV event thread for a decision that is already known.
  */
 internal fun userScriptsNeedReload(currentKey: String): Boolean {
   if (currentKey == AdvancedPreferences.USER_SCRIPTS_DISABLED) return false
-  return nativeLock.withLock { initialized && activeUserScriptsKey != currentKey }
+  return stateLock.withLock { initialized && activeUserScriptsKey != currentKey }
 }
 
   fun reloadMpvConfig(configPath: String): Boolean =
-    nativeLock.withLock {
-      activeCoreConfigurationKey = null
-      if (!initialized) return@withLock false
+    nativeLifecycleLock.read {
+      stateLock.withLock {
+        activeCoreConfigurationKey = null
+        if (!initialized) return@read false
+      }
       runCatching {
         // A live core may still carry the previous item's credentials. Clear the header/referrer
         // options before reloading, so removed config values and per-item credentials cannot linger.
-        MPVLib.setPropertyString("user-agent", defaultUserAgent.orEmpty())
+        MPVLib.setPropertyString("user-agent", stateLock.withLock { defaultUserAgent.orEmpty() })
         MPVLib.setPropertyString("http-header-fields", "")
         MPVLib.setPropertyString("referrer", "")
         MPVLib.command("load-config-file", configPath)
-        captureHttpDefaultsLocked()
+        stateLock.withLock { captureHttpDefaultsLocked() }
         true
       }.onFailure { error ->
         Log.e(TAG, "Failed to reload mpv.conf", error)
@@ -380,7 +576,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     playableUri: String,
     vararg sources: Map<String, String>,
   ): Map<String, String> =
-    nativeLock.withLock {
+    stateLock.withLock {
       val headers =
         PlaybackHttpHeaders.withDefault(
           PlaybackHttpHeaders.merge(defaultRequestHeaders, *sources),
@@ -428,10 +624,11 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     userScriptsKey: String? = null,
   ): Result<Boolean> =
     runCatching {
-      nativeLock.withLock {
-        if (initialized && activeCoreConfigurationKey == coreConfigurationKey) {
-          return@withLock false
-        }
+      nativeLifecycleLock.write {
+        stateLock.withLock {
+          if (initialized && activeCoreConfigurationKey == coreConfigurationKey) {
+            return@withLock false
+          }
         if (initialized) {
           Log.i(TAG, "Playback core configuration changed; recreating the libmpv core")
           destroyLocked()
@@ -526,6 +723,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
           throw error
         }
       }
+      }
     }
 
   fun bindSurface(
@@ -570,39 +768,41 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
             // A ready native window should take the direct attach/load path. Yield only after
             // an unsuccessful check; retain bounded retries for slow drivers and handoffs.
             if (attempt > 0) delay(16)
-            val ready = nativeLock.withLock {
-              if (token != surfaceAttachmentToken || attachedSurfaceOwner !== owner ||
-                !_state.value.surfaceAttached || !surface.isValid ||
-                !initialized
-              ) return@withLock null
-              if (_state.value.phase == PlaybackPhase.STOPPING) return@withLock false
-              // The JNI Int accessor truncates int64 values. wid is a native reference,
-              // so its low 32 bits must never decide whether the Surface is attached.
-              val windowId = MPVLib.getPropertyString("wid")?.toLongOrNull() ?: 0L
-              if (windowId == 0L || windowId == -1L) return@withLock false
+            val ready = nativeLifecycleLock.read {
+              stateLock.withLock {
+                if (token != surfaceAttachmentToken || attachedSurfaceOwner !== owner ||
+                  !_state.value.surfaceAttached || !surface.isValid ||
+                  !initialized
+                ) return@withLock null
+                if (_state.value.phase == PlaybackPhase.STOPPING) return@withLock false
+                // The JNI Int accessor truncates int64 values. wid is a native reference,
+                // so its low 32 bits must never decide whether the Surface is attached.
+                val windowId = MPVLib.getPropertyString("wid")?.toLongOrNull() ?: 0L
+                if (windowId == 0L || windowId == -1L) return@withLock false
 
-              val activated = runCatching {
-                MPVLib.setPropertyString("vo", desiredVideoOutput)
-                MPVLib.setPropertyString("force-window", "yes")
-                // Read back the actual output, not just the requested option. Video selection
-                // must be the final step, after JNI's window and the new output are usable.
-                if (MPVLib.getPropertyString("current-vo") != desiredVideoOutput) return@withLock false
-                rendererOutputReady = true
-                restoreSuspendedVideoTrackLocked()
-                applyDeferredVideoSelectionLocked()
-                Log.d(TAG, "Android renderer ready: generation=${_state.value.generation}, wid=$windowId")
-              }.onFailure {
-                rendererOutputReady = false
-                Log.e(TAG, "Could not activate video output after Surface attachment", it)
+                val activated = runCatching {
+                  MPVLib.setPropertyString("vo", desiredVideoOutput)
+                  MPVLib.setPropertyString("force-window", "yes")
+                  // Read back the actual output, not just the requested option. Video selection
+                  // must be the final step, after JNI's window and the new output are usable.
+                  if (MPVLib.getPropertyString("current-vo") != desiredVideoOutput) return@withLock false
+                  rendererOutputReady = true
+                  restoreSuspendedVideoTrackLocked()
+                  applyDeferredVideoSelectionLocked()
+                  Log.d(TAG, "Android renderer ready: generation=${_state.value.generation}, wid=$windowId")
+                }.onFailure {
+                  rendererOutputReady = false
+                  Log.e(TAG, "Could not activate video output after Surface attachment", it)
+                }
+                activated.isSuccess
               }
-              activated.isSuccess
             }
             if (ready == null) return@launch
             if (ready) {
               activated = true
               onRendererReady?.let { callback ->
                 surfaceCallbackHandler.post {
-                  val stillCurrent = nativeLock.withLock {
+                  val stillCurrent = stateLock.withLock {
                     token == surfaceAttachmentToken && attachedSurfaceOwner === owner && rendererOutputReady
                   }
                   if (stillCurrent) callback()
@@ -613,14 +813,16 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
           }
         } finally {
           if (!activated) {
-            val detached = nativeLock.withLock {
-              if (token != surfaceAttachmentToken || attachedSurfaceOwner !== owner || !initialized) {
-                false
-              } else {
-                // A failed bind must be retryable. Leaving surfaceAttached=true strands every
-                // later ensureSurfaceAttached() call behind an attachment that never became ready.
-                detachRendererSurfaceLocked()
-                true
+            val detached = nativeLifecycleLock.read {
+              stateLock.withLock {
+                if (token != surfaceAttachmentToken || attachedSurfaceOwner !== owner || !initialized) {
+                  false
+                } else {
+                  // A failed bind must be retryable. Leaving surfaceAttached=true strands every
+                  // later ensureSurfaceAttached() call behind an attachment that never became ready.
+                  detachRendererSurfaceLocked()
+                  true
+                }
               }
             }
             if (detached) {
@@ -654,22 +856,22 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
         // Redraw once after the window settles so its old-sized buffer is not left scaled/cropped.
         // This also covers the mini player; a detached/replaced window cancels the work by token.
         surfaceCallbackHandler.postDelayed({
-          nativeLock.withLock {
-            if (nativeCoreReady && rendererOutputReady && surfaceAttachmentToken == token &&
+          val shouldRedraw = stateLock.withLock {
+            nativeCoreReady && rendererOutputReady && surfaceAttachmentToken == token &&
               attachedSurfaceOwner === owner && attachedSurfaceWidth == width &&
               attachedSurfaceHeight == height && _state.value.paused
-            ) redrawVideoFrame()
           }
+          if (shouldRedraw) redrawVideoFrame()
         }, 150L)
       }
       true
     }
 
   fun isSurfaceAttachedTo(owner: Any): Boolean =
-    nativeLock.withLock { _state.value.surfaceAttached && attachedSurfaceOwner === owner }
+    stateLock.withLock { _state.value.surfaceAttached && attachedSurfaceOwner === owner }
 
   fun isRendererReadyFor(owner: Any): Boolean =
-    nativeLock.withLock { rendererOutputReady && _state.value.surfaceAttached && attachedSurfaceOwner === owner }
+    stateLock.withLock { rendererOutputReady && _state.value.surfaceAttached && attachedSurfaceOwner === owner }
 
   fun unbindSurface(owner: Any): Boolean =
     withCore(default = false) {
@@ -697,8 +899,9 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
 
   /** A retained VO can redraw its current frame without seeking or touching audio buffers. */
   fun redrawVideoFrame() {
-    withCore(Unit) {
-      if (rendererOutputReady) MPVLib.command("osd-overlay", "2147483647", "ass-events", "")
+    withReadyNativeRead(Unit) {
+      val ready = stateLock.withLock { nativeCoreReady && rendererOutputReady }
+      if (ready) MPVLib.command("osd-overlay", "2147483647", "ass-events", "")
     }
   }
 
@@ -732,60 +935,77 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
   }
 
   /** Stop playback while keeping the app-scoped core ready for a later screen attachment. */
+  fun isStoppingWithPreservedQueue(): Boolean =
+    stateLock.withLock { _state.value.phase == PlaybackPhase.STOPPING && !pendingStopClearQueue }
+
   fun stop(clearQueue: Boolean = true) {
-    withCore(Unit) {
-      AudiobookPlayback.capture()
-      loadedPlaybackItem = null
-      AudiobookPlayback.clearTimer()
-      val previousPhase = _state.value.phase
-      if (previousPhase == PlaybackPhase.STOPPING) {
-        pendingStopClearQueue = pendingStopClearQueue || clearQueue
-        return@withCore
-      }
+    withNativeRead(Unit) {
+      loadStopLock.withLock {
+        val sendNativeStop =
+          stateLock.withLock {
+            if (!nativeCoreReady) return@withLock false
+            AudiobookPlayback.capture()
+            loadedPlaybackItem = null
+            AudiobookPlayback.clearTimer()
+            val previousPhase = _state.value.phase
+            if (previousPhase == PlaybackPhase.STOPPING) {
+              pendingStopClearQueue = pendingStopClearQueue || clearQueue
+              return@withLock false
+            }
 
-      val nextGeneration = _state.value.generation + 1L
-      supersededStopGeneration = 0L
-      sleepTimerEndOfTrack = false
-      isPipMode = false
-      suspendedVideoTrack = null
-      deferredVideoSelectionGeneration = null
-      desiredPaused = true
-      loadedGeneration = 0L
-      pendingPositionRestoreGeneration = 0L
-      pendingPositionRestoreOverride = null
-      initialPositionGeneration = 0L
+            val nextGeneration = _state.value.generation + 1L
+            supersededStopGeneration = 0L
+            sleepTimerEndOfTrack = false
+            isPipMode = false
+            suspendedVideoTrack = null
+            audioModeSuspendedVideoTrack = null
+            deferredVideoSelectionGeneration = null
+            pendingAudioToVideoKeyframeSyncGeneration = null
+            desiredPaused = true
+            loadedGeneration = 0L
+            pendingPositionRestoreGeneration = 0L
+            pendingPositionRestoreOverride = null
+            initialPositionGeneration = 0L
 
-      // Ambient shaders contain dimensions and scale baked for one video. Never leave them attached
-      // to the process-wide core after playback ends, even if the Activity/ViewModel that created
-      // them has already gone away.
-      clearAmbientShadersLocked(resetDesired = true)
+            // Ambient shaders contain dimensions and scale baked for one video. Never leave them attached
+            // to the process-wide core after playback ends, even if the Activity/ViewModel that created
+            // them has already gone away.
+            clearAmbientShadersLocked(resetDesired = true)
 
-      // Stop/quit must silence the native audio output before its decoder/output queues are torn
-      // down, so no buffered tail escapes after the Activity had already disappeared.
-      beginPlaybackTransitionAudioGuardLocked(canRestore = false)
-      runCatching { MPVLib.setPropertyBoolean("pause", true) }
-      pendingStopClearQueue = clearQueue
-      updateState {
-        it.copy(
-          phase = PlaybackPhase.STOPPING,
-          generation = nextGeneration,
-          activeGeneration = nextGeneration,
-          paused = true,
-          error = null,
-        )
-      }
-      propBoolean.emit("pause", true)
-      clearTimelinePropertiesLocked()
-      PlaybackPerformanceTrace.mark("MPV_STOP_SENT", "generation=$nextGeneration")
+            // Stop/quit must silence the native audio output before its decoder/output queues are torn
+            // down, so no buffered tail escapes after the Activity had already disappeared.
+            val wasBitPerfect = bitPerfectActive
+            stopBitPerfectLocked()
+            beginPlaybackTransitionAudioGuardLocked(canRestore = false)
+            runCatching { MPVLib.setPropertyBoolean("pause", true) }
+            pendingStopClearQueue = clearQueue
+            updateState {
+              it.copy(
+                phase = PlaybackPhase.STOPPING,
+                generation = nextGeneration,
+                activeGeneration = nextGeneration,
+                paused = true,
+                error = null,
+              )
+            }
+            propBoolean.emit("pause", true)
+            clearTimelinePropertiesLocked()
+            PlaybackPerformanceTrace.mark("MPV_STOP_SENT", "generation=$nextGeneration")
 
-      if (previousPhase !in setOf(PlaybackPhase.LOADING, PlaybackPhase.READY, PlaybackPhase.BACKGROUND)) {
-        finalizeStopLocked()
-      } else {
-        runCatching { MPVLib.command("stop") }
-          .onFailure { error ->
-            Log.e(TAG, "Failed to stop libmpv playback", error)
-            finalizeStopLocked()
+            if (wasBitPerfect || previousPhase !in setOf(PlaybackPhase.LOADING, PlaybackPhase.READY, PlaybackPhase.BACKGROUND)) {
+              finalizeStopLocked()
+              false
+            } else {
+              true
+            }
           }
+        if (sendNativeStop) {
+          runCatching { MPVLib.command("stop") }
+            .onFailure { error ->
+              Log.e(TAG, "Failed to stop libmpv playback", error)
+              stateLock.withLock { finalizeStopLocked() }
+            }
+        }
       }
     }
   }
@@ -818,7 +1038,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
   }
 
   private fun trySupersedeStopForReplacement(): Boolean =
-    nativeLock.withLock {
+    stateLock.withLock {
       val current = _state.value
       if (current.phase != PlaybackPhase.STOPPING) return@withLock true
       if (!initialized || activeNetworkStream != null || auxiliaryNetworkStreams.isNotEmpty()) {
@@ -863,9 +1083,11 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     * initialization reset. Normal Activity launches reuse the process-wide core.
    */
   fun destroy() {
-    nativeLock.withLock {
-      if (!initialized) return
-      destroyLocked()
+    nativeLifecycleLock.write {
+      stateLock.withLock {
+        if (!initialized) return
+        destroyLocked()
+      }
     }
   }
 
@@ -930,6 +1152,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     initialized = false
     nativeCoreReady = false
     streamingOptionsApplied = false
+    appliedStreamLavfLoopback = null
     activeCoreConfigurationKey = null
     activeUserScriptsKey = null
     clearTimelinePropertiesLocked()
@@ -942,7 +1165,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     isExplicitQueue: Boolean = false,
     isM3u: Boolean = false,
   ) {
-    nativeLock.withLock {
+    stateLock.withLock {
       if (items.isNotEmpty() && _state.value.phase == PlaybackPhase.STOPPING) {
         // A newly accepted launch supersedes the old Activity's pending clear-queue request.
         pendingStopClearQueue = false
@@ -955,6 +1178,135 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     }
   }
 
+  /**
+   * Switches the active playback item between Video mode and Audio-only mode while preserving the
+   * item in the queue, suspending or restoring the native video track as needed.
+   */
+  fun setPreferAudioMode(preferAudio: Boolean): PlaybackItem? =
+    stateLock.withLock {
+      val current = _state.value
+      val currentItem = current.currentItem ?: _queue.value.currentItem ?: return@withLock null
+      val updatedItem =
+        if (currentItem.preferAudioMode == preferAudio) {
+          currentItem
+        } else {
+          currentItem.copy(preferAudioMode = preferAudio)
+        }
+      updateCurrentItemLocked(updatedItem)
+
+      if (initialized && loadedGeneration == current.generation) {
+        if (preferAudio) {
+          val selectedVid = MPVLib.getPropertyString("vid")?.toIntOrNull()
+          if (selectedVid != null && selectedVid > 0) {
+            audioModeSuspendedVideoTrack = selectedVid
+          }
+          suspendedVideoTrack = null
+          deferredVideoSelectionGeneration = null
+          pendingAudioToVideoKeyframeSyncGeneration = null
+          MPVLib.setPropertyString("vid", "no")
+        } else {
+          pendingAudioToVideoKeyframeSyncGeneration = current.generation
+          if (rendererOutputReady && current.surfaceAttached &&
+            current.phase in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND)
+          ) {
+            restoreVideoTrackFromAudioModeLocked(current.generation)
+            deferredVideoSelectionGeneration = null
+          } else {
+            deferredVideoSelectionGeneration = current.generation
+          }
+        }
+      }
+      updatedItem
+    }
+
+  /** Updates the current session and queue item in place without resetting playback state. */
+  fun updateCurrentPlaybackItem(transform: (PlaybackItem) -> PlaybackItem): PlaybackItem? =
+    stateLock.withLock {
+      val currentItem = _state.value.currentItem ?: _queue.value.currentItem ?: return@withLock null
+      val updated = transform(currentItem)
+      updateCurrentItemLocked(updated)
+      updated
+    }
+
+  /**
+   * Propagates Audio-only vs Video mode preference across every item in the active queue so
+   * advancing to the next song in a playlist preserves the user's chosen playback mode.
+   */
+  fun setQueueAudioModePreference(preferAudio: Boolean) {
+    stateLock.withLock {
+      val queueState = _queue.value
+      if (queueState.items.isEmpty()) return@withLock
+      val updatedItems =
+        queueState.items.map { item ->
+          if (item.audiobook != null) {
+            item
+          } else if (item.stableId.startsWith("youtube:") && item.playableUri == item.originalUri) {
+            item.copy(
+              preferAudioMode = preferAudio,
+              mimeType = if (preferAudio) "audio/*" else "video/*",
+            )
+          } else if (item.preferAudioMode != preferAudio) {
+            item.copy(preferAudioMode = preferAudio)
+          } else {
+            item
+          }
+        }
+      _queue.value = queueState.copy(items = updatedItems)
+      val currentIndex = queueState.currentIndex
+      val updatedCurrent = updatedItems.getOrNull(currentIndex)
+      if (updatedCurrent != null) {
+        if (loadedPlaybackItem?.queueEntryId == updatedCurrent.queueEntryId ||
+          loadedPlaybackItem?.stableId == updatedCurrent.stableId
+        ) {
+          loadedPlaybackItem = updatedCurrent
+        }
+        updateState { state -> state.copy(currentItem = updatedCurrent) }
+      }
+    }
+  }
+
+  /** Updates a single queue item while guarding against index shifts after insertions or removals. */
+  fun updateQueueItemAt(
+    index: Int,
+    updatedItem: PlaybackItem,
+  ) {
+    stateLock.withLock {
+      val queueState = _queue.value
+      val byEntry = queueState.items.indexOfFirst { it.queueEntryId == updatedItem.queueEntryId }
+      val targetIndex =
+        when {
+          byEntry >= 0 -> byEntry
+          index in queueState.items.indices && queueState.items[index].stableId == updatedItem.stableId -> index
+          else -> return@withLock
+        }
+      val updatedItems = queueState.items.toMutableList().apply { set(targetIndex, updatedItem) }
+      _queue.value = queueState.copy(items = updatedItems)
+      if (targetIndex == queueState.currentIndex) {
+        if (loadedPlaybackItem?.queueEntryId == updatedItem.queueEntryId ||
+          loadedPlaybackItem?.stableId == updatedItem.stableId
+        ) {
+          loadedPlaybackItem = updatedItem
+        }
+        updateState { state -> state.copy(currentItem = updatedItem) }
+      }
+    }
+  }
+
+  private fun updateCurrentItemLocked(updatedItem: PlaybackItem) {
+    val queueState = _queue.value
+    val index = queueState.currentIndex
+    if (index in queueState.items.indices) {
+      val updatedItems = queueState.items.toMutableList().apply { set(index, updatedItem) }
+      _queue.value = queueState.copy(items = updatedItems)
+    }
+    if (loadedPlaybackItem?.queueEntryId == updatedItem.queueEntryId ||
+      loadedPlaybackItem?.stableId == updatedItem.stableId
+    ) {
+      loadedPlaybackItem = updatedItem
+    }
+    updateState { state -> state.copy(currentItem = updatedItem) }
+  }
+
   fun clearQueue() {
     replaceQueue(emptyList(), -1)
   }
@@ -963,7 +1315,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     from: Int,
     to: Int,
   ): Boolean =
-    nativeLock.withLock {
+    stateLock.withLock {
       if (_queue.value.items.any { it.audiobook != null }) return@withLock false
       val next = PlaybackQueueReducer.move(_queue.value, from, to) ?: return@withLock false
       _queue.value = next
@@ -972,7 +1324,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     }
 
   fun insertQueueItemsNext(items: List<PlaybackItem>): Boolean =
-    nativeLock.withLock {
+    stateLock.withLock {
       if (_queue.value.items.any { it.audiobook != null } || items.any { it.audiobook != null }) return@withLock false
       val next = PlaybackQueueReducer.insertNext(_queue.value, items) ?: return@withLock false
       _queue.value = next
@@ -981,7 +1333,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     }
 
   fun appendQueueItems(items: List<PlaybackItem>): Boolean =
-    nativeLock.withLock {
+    stateLock.withLock {
       if (_queue.value.items.any { it.audiobook != null } || items.any { it.audiobook != null }) return@withLock false
       val next = PlaybackQueueReducer.append(_queue.value, items) ?: return@withLock false
       _queue.value = next
@@ -989,8 +1341,34 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
       true
     }
 
+  fun removeUpcomingQueueItemsWhere(predicate: (PlaybackItem) -> Boolean): Boolean =
+    stateLock.withLock {
+      val next =
+        PlaybackQueueReducer.removeWhere(
+          previous = _queue.value,
+          preserveCurrent = true,
+          predicate = predicate,
+        ) ?: return@withLock false
+      _queue.value = next
+      updateState { it.copy(currentItem = next.currentItem) }
+      true
+    }
+
+  fun removeQueueItemByEntryId(queueEntryId: Long): Boolean =
+    stateLock.withLock {
+      val next =
+        PlaybackQueueReducer.removeWhere(
+          previous = _queue.value,
+          preserveCurrent = false,
+          predicate = { it.queueEntryId == queueEntryId },
+        ) ?: return@withLock false
+      _queue.value = next
+      updateState { it.copy(currentItem = next.currentItem) }
+      true
+    }
+
   fun selectQueueItem(index: Int): PlaybackItem? =
-    nativeLock.withLock {
+    stateLock.withLock {
       val next = PlaybackQueueReducer.select(_queue.value, index) ?: return@withLock null
       _queue.value = next
       updateState { it.copy(currentItem = next.currentItem) }
@@ -998,13 +1376,13 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     }
 
   fun setRepeatMode(repeatMode: RepeatMode) {
-    nativeLock.withLock {
+    stateLock.withLock {
       _queue.value = PlaybackQueueReducer.setRepeatMode(_queue.value, if (_queue.value.currentItem?.audiobook != null) RepeatMode.OFF else repeatMode)
     }
   }
 
   fun setShuffleEnabled(enabled: Boolean) {
-    nativeLock.withLock {
+    stateLock.withLock {
       _queue.value = PlaybackQueueReducer.setShuffleEnabled(_queue.value, enabled && _queue.value.currentItem?.audiobook == null)
     }
   }
@@ -1018,7 +1396,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
   fun hasPrevious(): Boolean = PlaybackQueueReducer.hasPrevious(_queue.value)
 
   fun selectNext(): PlaybackItem? =
-    nativeLock.withLock {
+    stateLock.withLock {
       val next = PlaybackQueueReducer.next(_queue.value) ?: return@withLock null
       _queue.value = next
       updateState { it.copy(currentItem = next.currentItem) }
@@ -1026,7 +1404,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     }
 
   fun selectPrevious(): PlaybackItem? =
-    nativeLock.withLock {
+    stateLock.withLock {
       val next = PlaybackQueueReducer.previous(_queue.value) ?: return@withLock null
       _queue.value = next
       updateState { it.copy(currentItem = next.currentItem) }
@@ -1034,7 +1412,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     }
 
   internal fun seekAudiobookTrack(bookId: Long, trackId: Long, positionMs: Long, expectedGeneration: Long, resumePlayback: Boolean = false): Boolean =
-    nativeLock.withLock {
+    stateLock.withLock {
       val current = _state.value
       if (current.generation != expectedGeneration || current.currentItem?.audiobook?.bookId != bookId ||
         current.phase !in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND)
@@ -1049,24 +1427,30 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     }
 
   fun playQueueItem(index: Int): PlaybackItem? =
-    nativeLock.withLock {
-      val item = selectQueueItem(index) ?: return@withLock null
-      load(item)
-      item
+    nativeLifecycleLock.read {
+      loadStopLock.withLock {
+        val item = selectQueueItem(index) ?: return@withLock null
+        load(item)
+        item
+      }
     }
 
   fun playNext(): PlaybackItem? =
-    nativeLock.withLock {
-      val item = selectNext() ?: return@withLock null
-      load(item)
-      item
+    nativeLifecycleLock.read {
+      loadStopLock.withLock {
+        val item = selectNext() ?: return@withLock null
+        load(item)
+        item
+      }
     }
 
   fun playPrevious(): PlaybackItem? =
-    nativeLock.withLock {
-      val item = selectPrevious() ?: return@withLock null
-      load(item)
-      item
+    nativeLifecycleLock.read {
+      loadStopLock.withLock {
+        val item = selectPrevious() ?: return@withLock null
+        load(item)
+        item
+      }
     }
 
   fun load(
@@ -1092,23 +1476,27 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
       var previous: NetworkStreamRegistration? = null
       var previousAuxiliary = emptyList<NetworkStreamRegistration>()
       val performCommit = {
-        nativeLock.withLock {
-          val generation =
-            load(
-              playableUri = resolved.uri,
-              item = item,
-              restoreSavedPosition = restoreSavedPosition,
-              positionRestoreOverride = positionRestoreOverride,
-              initialPositionSeconds = initialPositionSeconds,
-              flattenEditions = flattenEditions,
-            )
-          if (generation >= 0L) {
-            previous = activeNetworkStream
-            activeNetworkStream = resolved.registration
-            previousAuxiliary = auxiliaryNetworkStreams.values.toList()
-            auxiliaryNetworkStreams.clear()
+        nativeLifecycleLock.read {
+          loadStopLock.withLock {
+            val generation =
+              load(
+                playableUri = resolved.uri,
+                item = item,
+                restoreSavedPosition = restoreSavedPosition,
+                positionRestoreOverride = positionRestoreOverride,
+                initialPositionSeconds = initialPositionSeconds,
+                flattenEditions = flattenEditions,
+              )
+            if (generation >= 0L) {
+              stateLock.withLock {
+                previous = activeNetworkStream
+                activeNetworkStream = resolved.registration
+                previousAuxiliary = auxiliaryNetworkStreams.values.toList()
+                auxiliaryNetworkStreams.clear()
+              }
+            }
+            generation
           }
-          generation
         }
       }
       val generation = commit?.invoke(performCommit) ?: performCommit()
@@ -1151,127 +1539,332 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
             } else null
         } catch (_: Exception) { null }
     }
-    return withCore(default = -1L) {
-      if (_state.value.phase == PlaybackPhase.STOPPING) return@withCore -1L
-      applyStreamingOptionsLocked(playableUri)
-      AudiobookPlayback.capture()
-      val resolvedItem = item ?: PlaybackItem.fromUri(playableUri)
-      loadedPlaybackItem = null
-      if (resolvedItem.audiobook != null) AudiobookPlayback.ensureStarted()
-      if (resolvedItem.audiobook == null && speedBeforeAudiobook != null) {
-        if (!MpvConfigOverridePolicy.isOwnedByMpvConf("speed")) MPVLib.setPropertyDouble("speed", speedBeforeAudiobook!!.toDouble())
-        speedBeforeAudiobook = null
-      } else if (resolvedItem.audiobook == null && !MpvConfigOverridePolicy.isOwnedByMpvConf("speed")) {
-        val targetSpeed = if (resolvedItem.isDefinitelyAudioOnly()) {
-          audioPreferences.defaultAudioSpeed.get()
-        } else {
-          playerPreferences.defaultSpeed.get()
-        }
-        MPVLib.setPropertyDouble("speed", targetSpeed.toDouble())
-      }
-      val videoSelection = resolvedItem.videoSelection()
-      // MediaCodec needs a valid native window when the video decoder is created. The optimized
-      // startup path can issue loadfile before SurfaceView.surfaceCreated, so defer video-track
-      // selection until bindSurface has activated the native window and video output.
-      val selectVideoForNewFile = videoSelection == PlaybackVideoSelection.IMMEDIATE
-      val deferVideoSelectionUntilSurface =
-        selectVideoForNewFile && !rendererOutputReady
-      // MPV's ytdl_hook checks options/vid during extraction. Passing vid=no while the
-      // Surface is pending makes yt-dlp request bestaudio only; restoring vid later cannot
-      // recover the video formats that were never extracted. Preserve video selection for
-      // yt-dlp URLs, but keep decoder/surface deferral for ordinary local and direct streams.
-      val ytdlVideoRequiresSelection = selectVideoForNewFile &&
-        app.video.player.ui.player.ytdlp.YtdlpManager.requiresYtdlp(playableUri)
+    return withNativeRead(default = -1L) {
+      loadStopLock.withLock {
+        val loadParams =
+          stateLock.withLock {
+            if (!nativeCoreReady || _state.value.phase == PlaybackPhase.STOPPING) return@withLock null
+            val wasMpvPlaying = !bitPerfectActive && loadedGeneration > 0L
+            val nextWillUseBitPerfect =
+              audioPreferences.bitPerfectAudio.get() &&
+                (item ?: PlaybackItem.fromUri(playableUri)).isDefinitelyAudioOnly() &&
+                !HttpUtils.isNetworkStream(Uri.parse(playableUri)) &&
+                !playableUri.startsWith("smb://", ignoreCase = true) &&
+                !playableUri.startsWith("ftp://", ignoreCase = true) &&
+                applicationContext != null
+            stopBitPerfectLocked(keepUsbWarm = nextWillUseBitPerfect)
+            applyStreamingOptionsLocked(playableUri)
+            AudiobookPlayback.capture()
+            val resolvedItem = item ?: PlaybackItem.fromUri(playableUri)
+            loadedPlaybackItem = null
+            if (resolvedItem.audiobook != null) AudiobookPlayback.ensureStarted()
+            if (resolvedItem.audiobook == null && speedBeforeAudiobook != null) {
+              if (!MpvConfigOverridePolicy.isOwnedByMpvConf("speed")) MPVLib.setPropertyDouble("speed", speedBeforeAudiobook!!.toDouble())
+              speedBeforeAudiobook = null
+            } else if (resolvedItem.audiobook == null && !MpvConfigOverridePolicy.isOwnedByMpvConf("speed")) {
+              val targetSpeed = if (resolvedItem.isDefinitelyAudioOnly()) {
+                audioPreferences.defaultAudioSpeed.get()
+              } else {
+                playerPreferences.defaultSpeed.get()
+              }
+              MPVLib.setPropertyDouble("speed", targetSpeed.toDouble())
+            }
+            val videoSelection = resolvedItem.videoSelection()
+            // MediaCodec needs a valid native window when the video decoder is created. The optimized
+            // startup path can issue loadfile before SurfaceView.surfaceCreated, so defer video-track
+            // selection until bindSurface has activated the native window and video output.
+            val selectVideoForNewFile = videoSelection == PlaybackVideoSelection.IMMEDIATE
+            val deferVideoSelectionUntilSurface =
+              selectVideoForNewFile && !rendererOutputReady
+            // MPV's ytdl_hook checks options/vid during extraction. Passing vid=no while the
+            // Surface is pending makes yt-dlp request bestaudio only; restoring vid later cannot
+            // recover the video formats that were never extracted. Preserve video selection for
+            // yt-dlp URLs, but keep decoder/surface deferral for ordinary local and direct streams.
+            val ytdlVideoRequiresSelection = selectVideoForNewFile &&
+              app.video.player.ui.player.ytdlp.YtdlpManager.requiresYtdlp(playableUri)
 
-      // An OUTPUT Ambient shader bakes the previous video's aspect ratio into its GLSL. Because the
-      // libmpv core outlives PlayerActivity, a late/cancelled Ambient job can otherwise poison the
-      // next file even when the UI preference is OFF. Start every replacement load from a clean,
-      // identity-scaled shader state; an enabled Ambient mode will re-append after FILE_LOADED.
-      clearAmbientShadersLocked(resetDesired = true)
+            // An OUTPUT Ambient shader bakes the previous video's aspect ratio into its GLSL. Because the
+            // libmpv core outlives PlayerActivity, a late/cancelled Ambient job can otherwise poison the
+            // next file even when the UI preference is OFF. Start every replacement load from a clean,
+            // identity-scaled shader state; an enabled Ambient mode will re-append after FILE_LOADED.
+            clearAmbientShadersLocked(resetDesired = true)
 
-      // A saved video-track id belongs to the outgoing file only. Never carry it into a new load.
-      suspendedVideoTrack = null
-      desiredPaused = positionRestoreOverride?.paused ?: false
+            // A saved video-track id belongs to the outgoing file only. Never carry it into a new load.
+            suspendedVideoTrack = null
+            audioModeSuspendedVideoTrack = null
+            pendingAudioToVideoKeyframeSyncGeneration = null
+            desiredPaused = positionRestoreOverride?.paused ?: false
 
-      // Keep replacement/startup audio muted until mpv has restarted cleanly. FILE_LOADED can be
-      // followed by saved-position and audio-track restoration; without this guard tiny fragments
-      // from the pre-restore timeline can reach AudioTrack and sound like a glitch/warble.
-      beginPlaybackTransitionAudioGuardLocked(canRestore = true)
+            // Keep replacement/startup audio muted until mpv has restarted cleanly. FILE_LOADED can be
+            // followed by saved-position and audio-track restoration; without this guard tiny fragments
+            // from the pre-restore timeline can reach AudioTrack and sound like a glitch/warble.
+            beginPlaybackTransitionAudioGuardLocked(canRestore = true)
 
-      val generation = _state.value.generation + 1L
-      val initialPosition = initialPositionSeconds?.takeIf { it.isFinite() && it > 0.0 }
-      pendingPositionRestoreGeneration =
-        generation.takeIf {
-          positionRestoreOverride != null || (restoreSavedPosition && !resolvedItem.isDefinitelyAudioOnly())
-        } ?: 0L
-      pendingPositionRestoreOverride = positionRestoreOverride?.let { generation to it }
-      initialPositionGeneration = generation.takeIf { initialPosition != null } ?: 0L
-      val holdForPositionRestore = pendingPositionRestoreGeneration == generation
-      deferredVideoSelectionGeneration =
-        generation.takeIf { deferVideoSelectionUntilSurface }
-      updateState {
-        it.copy(
-          phase = PlaybackPhase.LOADING,
-          generation = generation,
-          paused = holdForPositionRestore || desiredPaused,
-          currentItem = resolvedItem,
-          error = null,
-        )
-      }
-      clearTimelinePropertiesLocked()
-      // URL-specific headers are request metadata, not a global mpv preference. Always apply the
-      // media UA, then restore the post-mpv.conf default for a headerless item. Both writes are
-      // skipped when the value already matches what is applied, so a local file after another
-      // local file costs nothing while a headerless item still gets the default back.
-      val requestHeaders = resolveHttpHeaders(resolvedItem.playableUri, resolvedItem.headers)
-      val userAgent = PlaybackHttpHeaders.userAgent(requestHeaders) ?: defaultUserAgent.orEmpty()
-      if (userAgent != appliedUserAgent) {
-        MPVLib.setPropertyString("user-agent", userAgent)
-        appliedUserAgent = userAgent
-      }
-      // http-header-fields is a core-wide mpv property. Reset it to the mpv.conf default
-      // when the incoming item has no headers; otherwise a previous stream's Referer,
-      // Authorization, or Cookie can leak into an unrelated media request.
-      val nextHttpHeaders =
-        if (resolvedItem.headers.isEmpty() && !HttpUtils.isNetworkStream(Uri.parse(resolvedItem.playableUri))) {
-          defaultHttpHeaderFields.orEmpty()
-        } else {
-          PlaybackHttpHeaders.toMpvHeaderFields(requestHeaders)
-        }
-      if (nextHttpHeaders != appliedHttpHeaderFields) {
-        MPVLib.setPropertyString("http-header-fields", nextHttpHeaders)
-        appliedHttpHeaderFields = nextHttpHeaders
-      }
-      MPVLib.setPropertyString("force-media-title", "")
-      MPVLib.setPropertyString("user-data/horizonplayer/original-path", smbPath ?: resolvedItem.originalUri)
+            val generation = _state.value.generation + 1L
+            val initialPosition = initialPositionSeconds?.takeIf { it.isFinite() && it > 0.0 }
+            pendingPositionRestoreGeneration =
+              generation.takeIf {
+                positionRestoreOverride != null || (restoreSavedPosition && !resolvedItem.isDefinitelyAudioOnly())
+              } ?: 0L
+            pendingPositionRestoreOverride = positionRestoreOverride?.let { generation to it }
+            initialPositionGeneration = generation.takeIf { initialPosition != null } ?: 0L
+            val holdForPositionRestore = pendingPositionRestoreGeneration == generation
+            deferredVideoSelectionGeneration =
+              generation.takeIf { deferVideoSelectionUntilSurface }
+            updateState {
+              it.copy(
+                phase = PlaybackPhase.LOADING,
+                generation = generation,
+                paused = holdForPositionRestore || desiredPaused,
+                currentItem = resolvedItem,
+                error = null,
+              )
+            }
+            clearTimelinePropertiesLocked()
+            // URL-specific headers are request metadata, not a global mpv preference. Always apply the
+            // media UA, then restore the post-mpv.conf default for a headerless item. Both writes are
+            // skipped when the value already matches what is applied, so a local file after another
+            // local file costs nothing while a headerless item still gets the default back.
+            val requestHeaders = resolveHttpHeaders(resolvedItem.playableUri, resolvedItem.headers)
+            val userAgent = PlaybackHttpHeaders.userAgent(requestHeaders) ?: defaultUserAgent.orEmpty()
+            if (userAgent != appliedUserAgent) {
+              MPVLib.setPropertyString("user-agent", userAgent)
+              appliedUserAgent = userAgent
+            }
+            // http-header-fields is a core-wide mpv property. Reset it to the mpv.conf default
+            // when the incoming item has no headers; otherwise a previous stream's Referer,
+            // Authorization, or Cookie can leak into an unrelated media request.
+            val nextHttpHeaders =
+              if (resolvedItem.headers.isEmpty() && !HttpUtils.isNetworkStream(Uri.parse(resolvedItem.playableUri))) {
+                defaultHttpHeaderFields.orEmpty()
+              } else {
+                PlaybackHttpHeaders.toMpvHeaderFields(requestHeaders)
+              }
+            if (nextHttpHeaders != appliedHttpHeaderFields) {
+              MPVLib.setPropertyString("http-header-fields", nextHttpHeaders)
+              appliedHttpHeaderFields = nextHttpHeaders
+            }
+            MPVLib.setPropertyString("force-media-title", "")
+            MPVLib.setPropertyString("user-data/horizonplayer/original-path", smbPath ?: resolvedItem.originalUri)
 
-      if (!rendererOutputReady) {
-        MPVLib.setPropertyString("vo", "null")
-        MPVLib.setPropertyString("force-window", "no")
-      }
+            if (!rendererOutputReady) {
+              MPVLib.setPropertyString("vo", "null")
+              MPVLib.setPropertyString("force-window", "no")
+            }
 
-      // Disable the outgoing track only once this replacement request owns the native lock. Doing
-      // it during asynchronous URI preparation can blank playback even when that work is cancelled.
-      MPVLib.setPropertyString("vid", "no")
+            // Disable the outgoing track only once this replacement request owns the state lock. Doing
+            // it during asynchronous URI preparation can blank playback even when that work is cancelled.
+            MPVLib.setPropertyString("vid", "no")
 
-      val loadOptions =
-        buildList {
-          add("pause=yes")
-          add(if (selectVideoForNewFile && (!deferVideoSelectionUntilSurface || ytdlVideoRequiresSelection)) "vid=auto" else "vid=no")
-          initialPosition?.let { add("start=$it") }
-          // Keep ordinary files on mpv's fast path. Only files with no indexed duration need
-          // stream probing; loadfile scopes these options to the current file.
-          if (shouldProbeMissingDuration(resolvedItem, playableUri)) {
-            add("demuxer-lavf-probe-info=yes")
+            val loadOptions =
+              buildList {
+                add("pause=yes")
+                add(if (selectVideoForNewFile && (!deferVideoSelectionUntilSurface || ytdlVideoRequiresSelection)) "vid=auto" else "vid=no")
+                initialPosition?.let { add("start=$it") }
+                // Keep ordinary files on mpv's fast path. Only files with no indexed duration need
+                // stream probing; loadfile scopes these options to the current file.
+                if (shouldProbeMissingDuration(resolvedItem, playableUri)) {
+                  add("demuxer-lavf-probe-info=yes")
+                }
+                if (flattenEditions && !MpvConfigOverridePolicy.isOwnedByMpvConf("flatten-editions")) {
+                  add("flatten-editions=yes")
+                }
+              }.joinToString(",")
+            PlaybackPerformanceTrace.mark("LOADFILE_SENT", "generation=$generation")
+            propBoolean.emit("pause", holdForPositionRestore || desiredPaused)
+            val useBitPerfectLocal =
+              audioPreferences.bitPerfectAudio.get() &&
+                resolvedItem.isDefinitelyAudioOnly() &&
+                !HttpUtils.isNetworkStream(Uri.parse(playableUri)) &&
+                !playableUri.startsWith("smb://", ignoreCase = true) &&
+                !playableUri.startsWith("ftp://", ignoreCase = true) &&
+                applicationContext != null
+            if (useBitPerfectLocal) {
+              bitPerfectActive = true
+              bitPerfectGeneration = generation
+              bitPerfectEofReached = false
+            }
+            Triple(generation, loadOptions, Triple(useBitPerfectLocal, wasMpvPlaying, resolvedItem to (initialPosition ?: 0.0)))
+          } ?: return@withLock -1L
+        val (generation, loadOptions, bitPerfectMeta) = loadParams
+        val (useBitPerfectLocal, wasMpvPlaying, itemAndPos) = bitPerfectMeta
+        if (useBitPerfectLocal) {
+          if (wasMpvPlaying) {
+            runCatching { MPVLib.command("stop") }
           }
-          if (flattenEditions && !MpvConfigOverridePolicy.isOwnedByMpvConf("flatten-editions")) {
-            add("flatten-editions=yes")
+          val ctx = applicationContext!!
+          val startPaused = pendingPositionRestoreGeneration == generation || desiredPaused
+          val startPosMs = (itemAndPos.second * 1000.0).toLong().coerceAtLeast(0L)
+          val player = bitPerfectPlayer ?: BitPerfectLocalAudioPlayer(ctx).also { bitPerfectPlayer = it }
+          val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+          if (audioManager != null) {
+            val maxVol = audioManager.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+            if (maxVol > 0) {
+              player.setVolume(audioManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / maxVol.toFloat())
+            }
           }
-        }.joinToString(",")
-      PlaybackPerformanceTrace.mark("LOADFILE_SENT", "generation=$generation")
-      MPVLib.command("loadfile", playableUri, "replace", "-1", loadOptions)
-      propBoolean.emit("pause", holdForPositionRestore || desiredPaused)
-      generation
+          player.play(
+            filePath = playableUri,
+            startPaused = startPaused,
+            startPositionMs = startPosMs,
+            onMetadata = { meta ->
+              stateLock.withLock {
+                if (!bitPerfectActive || bitPerfectGeneration != generation || _state.value.generation != generation) {
+                  return@withLock
+                }
+                if (meta.durationMs > 0L) bitPerfectDurationSec = meta.durationMs / 1000.0
+                bitPerfectSampleRate = meta.sampleRateHz
+                bitPerfectChannelCount = meta.channelCount
+                bitPerfectFormat = meta.formatLabel
+                bitPerfectCodec = meta.codecName
+                bitPerfectBitsPerSample = meta.bitDepth?.toString()
+                bitPerfectDurationSec?.let { propDouble.emit("duration", it) }
+                propInt.emit("audio-params/samplerate", meta.sampleRateHz)
+                propInt.emit("audio-params/channel-count", meta.channelCount)
+                propString.emit("audio-params/format", meta.formatLabel)
+                propString.emit("audio-codec-name", meta.codecName)
+                propString.emit("current-tracks/audio/codec", meta.codecName)
+                propString.emit("current-tracks/audio/codec-profile", null)
+                propString.emit("metadata/by-key/BITS_PER_SAMPLE", bitPerfectBitsPerSample)
+                propString.emit("metadata/by-key/bits_per_sample", bitPerfectBitsPerSample)
+              }
+            },
+            onPrepared = { info ->
+              var preparedPaused = false
+              var preparedDur = 0.0
+              val preparedPos = startPosMs / 1000.0
+              val accepted =
+                stateLock.withLock {
+                  if (!bitPerfectActive || bitPerfectGeneration != generation || _state.value.generation != generation) {
+                    return@withLock false
+                  }
+                  loadedGeneration = generation
+                  loadedPlaybackItem = itemAndPos.first
+                  bitPerfectUsingUserspaceUsb = info.isUsingUserspaceUsb
+                  preparedDur = info.durationMs / 1000.0
+                  bitPerfectDurationSec = preparedDur
+                  bitPerfectSampleRate = info.sampleRateHz
+                  bitPerfectChannelCount = info.channelCount
+                  bitPerfectFormat = info.formatLabel
+                  bitPerfectCodec = info.codecName
+                  bitPerfectBitsPerSample = info.bitDepth?.toString()
+                  bitPerfectPositionSec = preparedPos
+                  bitPerfectLastObserverEmitMs = android.os.SystemClock.elapsedRealtime()
+                  propDouble.emit("duration", bitPerfectDurationSec)
+                  propDouble.emit("time-pos", bitPerfectPositionSec)
+                  propDouble.emit("time-remaining", (preparedDur - bitPerfectPositionSec).coerceAtLeast(0.0))
+                  propInt.emit("audio-params/samplerate", info.sampleRateHz)
+                  propInt.emit("audio-params/channel-count", info.channelCount)
+                  propString.emit("audio-params/format", info.formatLabel)
+                  propString.emit("audio-codec-name", info.codecName)
+                  propString.emit("current-tracks/audio/codec", info.codecName)
+                  propString.emit("current-tracks/audio/codec-profile", null)
+                  propString.emit("metadata/by-key/BITS_PER_SAMPLE", bitPerfectBitsPerSample)
+                  propString.emit("metadata/by-key/bits_per_sample", bitPerfectBitsPerSample)
+                  propBoolean.emit("seekable", true)
+                  propBoolean.emit("eof-reached", false)
+                  preparedPaused = desiredPaused
+                  propBoolean.emit("pause", preparedPaused)
+                  updateState {
+                    it.copy(
+                      phase = if (it.phase == PlaybackPhase.BACKGROUND) PlaybackPhase.BACKGROUND else PlaybackPhase.READY,
+                      activeGeneration = generation,
+                      paused = preparedPaused,
+                      error = null,
+                    )
+                  }
+                  true
+                }
+              if (accepted) {
+                observerSnapshot().forEach { observer ->
+                  runCatching {
+                    observer.event(MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED, MPVNode.BooleanNode(true))
+                    observer.eventProperty("speed", 1.0)
+                    observer.eventProperty("duration", preparedDur)
+                    observer.eventProperty("time-pos", preparedPos)
+                    observer.eventProperty("eof-reached", false)
+                    observer.eventProperty("pause", preparedPaused)
+                  }
+                }
+              }
+            },
+            onProgress = { posMs, durMs ->
+              if (!bitPerfectActive || bitPerfectGeneration != generation) return@play
+              val posSec = posMs / 1000.0
+              val durSec = durMs / 1000.0
+              val prevDur = bitPerfectDurationSec ?: 0.0
+              bitPerfectPositionSec = posSec
+              if (durSec > 0.0) bitPerfectDurationSec = durSec
+              propDouble.emit("time-pos", posSec)
+              if (durSec > 0.0) {
+                propDouble.emit("duration", durSec)
+                propDouble.emit("time-remaining", (durSec - posSec).coerceAtLeast(0.0))
+              }
+              val nowMs = android.os.SystemClock.elapsedRealtime()
+              val durChanged = durSec > 0.0 && kotlin.math.abs(durSec - prevDur) > 0.5
+              if (durChanged || nowMs - bitPerfectLastObserverEmitMs >= 500L) {
+                bitPerfectLastObserverEmitMs = nowMs
+                observerSnapshot().forEach { observer ->
+                  runCatching {
+                    if (durChanged) observer.eventProperty("duration", durSec)
+                    observer.eventProperty("time-pos", posSec)
+                  }
+                }
+              }
+            },
+            onError = { error ->
+              Log.w(TAG, "BitPerfectLocalAudioPlayer failed, falling back to libmpv", error)
+              var resumePosSec = 0.0
+              val shouldFallback =
+                stateLock.withLock {
+                  if (bitPerfectActive && bitPerfectGeneration == generation && _state.value.generation == generation) {
+                    resumePosSec = bitPerfectPositionSec.coerceAtLeast(0.0)
+                    stopBitPerfectLocked()
+                    true
+                  } else {
+                    false
+                  }
+                }
+              if (shouldFallback && nativeCoreReady) {
+                val fallbackOptions =
+                  if (resumePosSec > 0.5) {
+                    loadOptions
+                      .split(',')
+                      .filterNot { it.isBlank() || it.startsWith("start=") }
+                      .plus("start=$resumePosSec")
+                      .joinToString(",")
+                  } else {
+                    loadOptions
+                  }
+                MPVLib.command("loadfile", playableUri, "replace", "-1", fallbackOptions)
+              }
+            },
+            onCompleted = {
+              val isCurrent =
+                stateLock.withLock {
+                  if (!bitPerfectActive || bitPerfectGeneration != generation || _state.value.generation != generation) {
+                    false
+                  } else {
+                    bitPerfectEofReached = true
+                    desiredPaused = true
+                    propBoolean.emit("eof-reached", true)
+                    propBoolean.emit("pause", true)
+                    updateState { it.copy(paused = true) }
+                    true
+                  }
+                }
+              if (isCurrent) {
+                observerSnapshot().forEach { observer ->
+                  runCatching { observer.eventProperty("eof-reached", true) }
+                }
+              }
+            },
+          )
+        } else {
+          MPVLib.command("loadfile", playableUri, "replace", "-1", loadOptions)
+        }
+        generation
+      }
     }
   }
 
@@ -1280,7 +1873,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     expectedGeneration: Long,
     message: String,
   ): Boolean =
-    nativeLock.withLock {
+    stateLock.withLock {
       val current = _state.value
       if (!initialized || current.generation != expectedGeneration ||
         current.phase !in setOf(PlaybackPhase.LOADING, PlaybackPhase.ERROR)
@@ -1297,22 +1890,23 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
   fun isCurrentGeneration(generation: Long): Boolean = generation > 0L && _state.value.generation == generation
 
   fun isPositionRestorePending(generation: Long): Boolean =
-    nativeLock.withLock {
+    stateLock.withLock {
       generation > 0L && pendingPositionRestoreGeneration == generation
     }
 
   fun positionRestoreOverride(generation: Long): PlaybackPositionRestoreOverride? =
-    nativeLock.withLock {
+    stateLock.withLock {
       pendingPositionRestoreOverride?.takeIf { it.first == generation }?.second
     }
 
   fun wasInitialPositionApplied(generation: Long): Boolean =
-    nativeLock.withLock {
+    stateLock.withLock {
       generation > 0L && initialPositionGeneration == generation
     }
 
   fun completePositionRestore(generation: Long) {
-    nativeLock.withLock {
+    nativeLifecycleLock.read {
+      stateLock.withLock {
       if (pendingPositionRestoreGeneration != generation) return@withLock
       pendingPositionRestoreGeneration = 0L
       if (pendingPositionRestoreOverride?.first == generation) pendingPositionRestoreOverride = null
@@ -1339,6 +1933,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
       propBoolean.emit("pause", desiredPaused)
       refreshBufferingState()
     }
+    }
   }
 
   fun addObserver(observer: MPVLib.EventObserver) {
@@ -1351,25 +1946,52 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
 
   fun command(vararg command: String) {
     if (MpvConfigOverridePolicy.shouldSuppress(command)) return
-    withCore(Unit) {
-      val preparedCommand = prepareSeekCommandLocked(command)
-      if (handleAmbientShaderCommandLocked(preparedCommand)) return@withCore
+    var bitPerfectSeekPos: Double? = null
+    withNativeRead(Unit) {
+      val preparedCommand =
+        stateLock.withLock {
+          if (bitPerfectActive) {
+            bitPerfectSeekPos = handleBitPerfectSeekLocked(command)
+            return@withLock null
+          }
+          if (!nativeCoreReady) return@withLock null
+          val prepared = prepareSeekCommandLocked(command)
+          if (handleAmbientShaderCommandLocked(prepared)) return@withLock null
+          prepared
+        } ?: return@withNativeRead
       MPVLib.command(*preparedCommand)
     }
+    bitPerfectSeekPos?.let(::notifyBitPerfectSeekObservers)
   }
 
   /** Executes a media-specific command only while its load generation is still current. */
   fun commandForGeneration(
     expectedGeneration: Long,
     vararg command: String,
-  ): Boolean =
-    nativeLock.withLock {
-      if (!initialized || _state.value.generation != expectedGeneration) return@withLock false
-      if (MpvConfigOverridePolicy.shouldSuppress(command)) return@withLock true
-      val preparedCommand = prepareSeekCommandLocked(command)
-      if (!handleAmbientShaderCommandLocked(preparedCommand)) MPVLib.command(*preparedCommand)
-      true
-    }
+  ): Boolean {
+    var bitPerfectSeekPos: Double? = null
+    val result =
+      withNativeRead(false) {
+        var runCommand = false
+        val preparedCommand =
+          stateLock.withLock {
+            if (!initialized || _state.value.generation != expectedGeneration) return@withLock null
+            if (bitPerfectActive) {
+              bitPerfectSeekPos = handleBitPerfectSeekLocked(command)
+              return@withLock emptyArray<String>()
+            }
+            if (MpvConfigOverridePolicy.shouldSuppress(command)) return@withLock emptyArray<String>()
+            val prepared = prepareSeekCommandLocked(command)
+            if (handleAmbientShaderCommandLocked(prepared)) return@withLock emptyArray<String>()
+            runCommand = true
+            prepared
+          } ?: return@withNativeRead false
+        if (runCommand) MPVLib.command(*preparedCommand)
+        true
+      }
+    bitPerfectSeekPos?.let(::notifyBitPerfectSeekObservers)
+    return result
+  }
 
   internal fun setPausedForGeneration(expectedGeneration: Long, paused: Boolean): Boolean =
     withReadyCore(false) {
@@ -1378,12 +2000,12 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
       true
     }
 
-  fun commandNode(vararg command: String): MPVNode? = withCore(null) { MPVLib.commandNode(*command) }
+  fun commandNode(vararg command: String): MPVNode? = withNativeRead(null) { MPVLib.commandNode(*command) }
 
   internal fun removeVideoFilter(label: String) {
     val removal = arrayOf("vf", "remove", "@$label")
     if (MpvConfigOverridePolicy.shouldSuppress(removal)) return
-    withCore(Unit) {
+    withNativeRead(Unit) {
       val filters = MPVLib.getPropertyNode("vf")?.toObject<List<JsonObject>>(Json).orEmpty()
       if (filters.any { (it["label"] as? JsonPrimitive)?.content == label }) {
         MPVLib.command(*removal)
@@ -1446,11 +2068,22 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     return 0
   }
 
-  fun getPropertyInt(property: String): Int? = withReadyCore(null) { MPVLib.getPropertyInt(property) }
+  fun getPropertyInt(property: String): Int? {
+    if (bitPerfectActive) {
+      return when (property) {
+        "time-pos" -> bitPerfectPositionSec.toInt()
+        "duration" -> bitPerfectDurationSec?.toInt()
+        "audio-params/samplerate" -> bitPerfectSampleRate
+        "audio-params/channel-count" -> bitPerfectChannelCount
+        else -> null
+      }
+    }
+    return withReadyNativeRead(null) { MPVLib.getPropertyInt(property) }
+  }
 
   // mpvlib's getPropertyLong delegates through Int; string conversion preserves all 64 bits.
   fun getPropertyLong(property: String): Long? =
-    withReadyCore(null) { MPVLib.getPropertyString(property)?.toLongOrNull() }
+    withReadyNativeRead(null) { MPVLib.getPropertyString(property)?.toLongOrNull() }
 
   fun setPropertyInt(
     property: String,
@@ -1478,21 +2111,35 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     videoTrackId: Int,
     audioTrackId: Int?,
   ) {
-    nativeLock.withLock {
-      val current = _state.value
-      if (!initialized || current.generation != expectedGeneration || loadedGeneration != expectedGeneration ||
-        current.phase !in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND) ||
-        MpvConfigOverridePolicy.isOwnedByMpvConf("vid")
-      ) return@withLock
+    nativeLifecycleLock.read {
+      stateLock.withLock {
+        val current = _state.value
+        if (!initialized || current.generation != expectedGeneration || loadedGeneration != expectedGeneration ||
+          current.phase !in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND) ||
+          MpvConfigOverridePolicy.isOwnedByMpvConf("vid")
+        ) return@withLock
 
-      val audioEnabled = MPVLib.getPropertyString("aid") != "no"
-      setPropertyInt("vid", videoTrackId)
-      if (audioEnabled && audioTrackId != null) setPropertyInt("aid", audioTrackId)
+        val audioEnabled = MPVLib.getPropertyString("aid") != "no"
+        setPropertyInt("vid", videoTrackId)
+        if (audioEnabled && audioTrackId != null) setPropertyInt("aid", audioTrackId)
+      }
     }
   }
 
-  fun getPropertyDouble(property: String): Double? = withReadyCore(null) {
-    ambientVideoTransform?.get(property) ?: MPVLib.getPropertyDouble(property)
+  fun getPropertyDouble(property: String): Double? {
+    if (bitPerfectActive) {
+      return when (property) {
+        "time-pos" -> bitPerfectPositionSec
+        "duration" -> bitPerfectDurationSec
+        "time-remaining" -> bitPerfectDurationSec?.let { (it - bitPerfectPositionSec).coerceAtLeast(0.0) }
+        "speed" -> 1.0
+        else -> null
+      }
+    }
+    return withReadyNativeRead(null) {
+      val cached = stateLock.withLock { ambientVideoTransform?.get(property) }
+      cached ?: MPVLib.getPropertyDouble(property)
+    }
   }
 
   fun setPropertyDouble(
@@ -1500,7 +2147,22 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     value: Double,
   ) {
     if (MpvConfigOverridePolicy.isOwnedByMpvConf(property)) return
+    var bitPerfectSeekPos: Double? = null
     withCore(Unit) {
+      if (bitPerfectActive) {
+        if (property == "time-pos" && value.isFinite()) {
+          val duration = bitPerfectDurationSec ?: 0.0
+          val targetSec = value.coerceIn(0.0, duration.takeIf { it > 0.0 } ?: Double.MAX_VALUE)
+          bitPerfectEofReached = false
+          bitPerfectPositionSec = targetSec
+          bitPerfectPlayer?.seekTo((targetSec * 1000.0).toLong())
+          propDouble.emit("time-pos", targetSec)
+          if (duration > 0.0) propDouble.emit("time-remaining", (duration - targetSec).coerceAtLeast(0.0))
+          propBoolean.emit("eof-reached", false)
+          bitPerfectSeekPos = targetSec
+        }
+        return@withCore
+      }
       if (property in ambientTransformProperties && ambientVideoTransform != null) {
         ambientVideoTransform!![property] = value
         return@withCore
@@ -1513,10 +2175,22 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
         else -> MPVLib.setPropertyDouble(property, value)
       }
     }
+    bitPerfectSeekPos?.let(::notifyBitPerfectSeekObservers)
   }
 
-  fun getPropertyFloat(property: String): Float? = withReadyCore(null) {
-    ambientVideoTransform?.get(property)?.toFloat() ?: MPVLib.getPropertyFloat(property)
+  fun getPropertyFloat(property: String): Float? {
+    if (bitPerfectActive) {
+      return when (property) {
+        "speed" -> 1f
+        "time-pos" -> bitPerfectPositionSec.toFloat()
+        "duration" -> bitPerfectDurationSec?.toFloat()
+        else -> null
+      }
+    }
+    return withReadyNativeRead(null) {
+      val cached = stateLock.withLock { ambientVideoTransform?.get(property)?.toFloat() }
+      cached ?: MPVLib.getPropertyFloat(property)
+    }
   }
 
   fun setPropertyFloat(
@@ -1533,7 +2207,18 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     }
   }
 
-  fun getPropertyBoolean(property: String): Boolean? = withReadyCore(null) { MPVLib.getPropertyBoolean(property) }
+  fun getPropertyBoolean(property: String): Boolean? {
+    if (bitPerfectActive) {
+      return when (property) {
+        "pause" -> desiredPaused
+        "eof-reached" -> bitPerfectEofReached
+        "seekable" -> true
+        "paused-for-cache", "seeking", "demuxer-via-network" -> false
+        else -> null
+      }
+    }
+    return withReadyNativeRead(null) { MPVLib.getPropertyBoolean(property) }
+  }
 
   internal fun audiobookProgress(reachedEnd: Boolean = false): AudiobookProgress? = withCore(null) {
     val book = loadedPlaybackItem?.audiobook ?: return@withCore null
@@ -1542,10 +2227,13 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     if (!reachedEnd && current.phase !in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND)) return@withCore null
     if (reachedEnd) loadedAudiobookEnded = true
     val position = if (reachedEnd) loadedAudiobookDurationMs else {
-      val seconds = MPVLib.getPropertyDouble("time-pos")?.takeIf { it.isFinite() } ?: return@withCore null
+      val seconds =
+        (if (bitPerfectActive) bitPerfectPositionSec else MPVLib.getPropertyDouble("time-pos"))
+          ?.takeIf { it.isFinite() } ?: return@withCore null
       (seconds * 1000).toLong().coerceAtLeast(0)
     }
-    AudiobookProgress(book, position, loadedAudiobookEnded || MPVLib.getPropertyBoolean("eof-reached") == true,
+    val eof = if (bitPerfectActive) bitPerfectEofReached else (MPVLib.getPropertyBoolean("eof-reached") == true)
+    AudiobookProgress(book, position, loadedAudiobookEnded || eof,
       android.os.SystemClock.elapsedRealtimeNanos())
   }
 
@@ -1554,9 +2242,11 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     val item = loadedPlaybackItem ?: return@withReadyCore null
     if (state.phase !in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND) || loadedGeneration != state.generation ||
       state.currentItem?.stableId != item.stableId || state.currentItem.audiobook != item.audiobook ||
-      MPVLib.getPropertyBoolean("seekable") == false
+      (!bitPerfectActive && MPVLib.getPropertyBoolean("seekable") == false)
     ) return@withReadyCore null
-    val position = MPVLib.getPropertyDouble("time-pos")?.takeIf { it.isFinite() && it >= 0 } ?: return@withReadyCore null
+    val position =
+      (if (bitPerfectActive) bitPerfectPositionSec else MPVLib.getPropertyDouble("time-pos"))
+        ?.takeIf { it.isFinite() && it >= 0 } ?: return@withReadyCore null
     item to (position * 1000).toLong()
   }
 
@@ -1569,9 +2259,13 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     if (item.stableId != mediaIdentifier || loadedGeneration != current.generation ||
       current.phase !in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND)
     ) return@withReadyCore null
-    val position = MPVLib.getPropertyDouble("time-pos")?.takeIf { it.isFinite() && it >= 0.0 }
-      ?: return@withReadyCore null
-    val duration = MPVLib.getPropertyDouble("duration")?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+    val position =
+      (if (bitPerfectActive) bitPerfectPositionSec else MPVLib.getPropertyDouble("time-pos"))
+        ?.takeIf { it.isFinite() && it >= 0.0 }
+        ?: return@withReadyCore null
+    val duration =
+      (if (bitPerfectActive) bitPerfectDurationSec else MPVLib.getPropertyDouble("duration"))
+        ?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
     capture(position, duration)
   }
 
@@ -1588,28 +2282,47 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     value: Boolean,
   ) {
     if (MpvConfigOverridePolicy.isOwnedByMpvConf(property)) return
-    withCore(Unit) {
-      if (property == "pause") {
-        AudiobookPlayback.onPauseRequested(value)
-        if (!value && _state.value.phase != PlaybackPhase.LOADING) prepareResumeFromEofLocked()
-        desiredPaused = value
-        // Loading may include an asynchronous saved-position restore. Record user/service intent
-        // now, then apply it once the load owner publishes READY.
-        if (_state.value.phase != PlaybackPhase.LOADING) {
-          MPVLib.setPropertyBoolean(property, value)
+    var notifyPausePos: Double? = null
+    withNativeRead(Unit) {
+      val resumeSeekCommand =
+        stateLock.withLock {
+          if (!nativeCoreReady) return@withLock null
+          var seekCmd: Array<out String>? = null
+          if (property == "pause") {
+            AudiobookPlayback.onPauseRequested(value)
+            if (bitPerfectActive) {
+              desiredPaused = value
+              if (value) bitPerfectPlayer?.pause() else bitPerfectPlayer?.resume()
+              updateState { it.copy(paused = value) }
+              propBoolean.emit(property, value)
+              notifyPausePos = bitPerfectPositionSec
+              return@withLock null
+            }
+            if (!value && _state.value.phase != PlaybackPhase.LOADING) {
+              seekCmd = prepareResumeFromEofCommandLocked()
+            }
+            desiredPaused = value
+            // Loading may include an asynchronous saved-position restore. Record user/service intent
+            // now, then apply it once the load owner publishes READY.
+            if (_state.value.phase != PlaybackPhase.LOADING) {
+              MPVLib.setPropertyBoolean(property, value)
+            }
+            updateState { it.copy(paused = value) }
+            propBoolean.emit(property, value)
+            refreshBufferingState()
+          } else if (property == "mute" && playbackTransitionAudioGuardPreviousMute != null) {
+            // A user mute/unmute action while the transition guard is active should update the value that
+            // will be restored, but must not open the guard and leak transition audio immediately.
+            playbackTransitionAudioGuardPreviousMute = value
+            MPVLib.setPropertyBoolean("mute", true)
+          } else {
+            MPVLib.setPropertyBoolean(property, value)
+          }
+          seekCmd
         }
-        updateState { it.copy(paused = value) }
-        propBoolean.emit(property, value)
-        refreshBufferingState()
-      } else if (property == "mute" && playbackTransitionAudioGuardPreviousMute != null) {
-        // A user mute/unmute action while the transition guard is active should update the value that
-        // will be restored, but must not open the guard and leak transition audio immediately.
-        playbackTransitionAudioGuardPreviousMute = value
-        MPVLib.setPropertyBoolean("mute", true)
-      } else {
-        MPVLib.setPropertyBoolean(property, value)
-      }
+      if (resumeSeekCommand != null) MPVLib.command(*resumeSeekCommand)
     }
+    notifyPausePos?.let { notifyBitPerfectPauseObservers(value, it) }
   }
 
   private fun rememberEofSeekLocked(target: Double, flags: List<String>): Boolean {
@@ -1639,53 +2352,107 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     val target = command.getOrNull(1)?.toDoubleOrNull() ?: return command
     val flags = command.getOrNull(2)?.split('+') ?: listOf("relative")
     val fromEof = rememberEofSeekLocked(target, flags)
-    if (!fromEof || target != 0.0 || "exact" in flags ||
-      ("absolute" !in flags && "absolute-percent" !in flags)
-    ) return command
+    val hasExternalAudio = !_state.value.currentItem?.externalAudioUrl.isNullOrBlank()
+    if (fromEof && target == 0.0 && "exact" !in flags &&
+      ("absolute" in flags || "absolute-percent" in flags)
+    ) {
+      return command.toMutableList().apply {
+        this[2] = (flags.filterNot { it == "keyframes" } + "exact").joinToString("+")
+      }.toTypedArray()
+    }
 
-    return command.toMutableList().apply {
-      this[2] = (flags.filterNot { it == "keyframes" } + "exact").joinToString("+")
-    }.toTypedArray()
+    // External adaptive audio tracks desync/go silent after non-HR keyframe seeks in mpv.
+    if (hasExternalAudio && "exact" !in flags && "keyframes" !in flags) {
+      val updatedFlags = (flags + "exact").joinToString("+")
+      return if (command.size >= 3) {
+        command.toMutableList().apply { this[2] = updatedFlags }.toTypedArray()
+      } else {
+        arrayOf("seek", command[1], updatedFlags)
+      }
+    }
+
+    return command
   }
 
-  private fun prepareResumeFromEofLocked() {
+  private fun prepareResumeFromEofCommandLocked(): Array<out String>? {
     val current = _state.value
     if (current.currentItem == null || current.currentItem.audiobook != null ||
       loadedGeneration != current.generation || pendingEofSeekGeneration == current.generation ||
       (current.phase != PlaybackPhase.READY && current.phase != PlaybackPhase.BACKGROUND) ||
       MPVLib.getPropertyBoolean("eof-reached") != true || MPVLib.getPropertyBoolean("seeking") == true ||
       MPVLib.getPropertyBoolean("seekable") == false
-    ) return
+    ) return null
 
-    val duration = MPVLib.getPropertyDouble("duration")?.takeIf { it.isFinite() && it > 0.0 } ?: return
-    val position = MPVLib.getPropertyDouble("time-pos")?.takeIf { it.isFinite() } ?: return
-    if (position < duration - 2.0) return
-    MPVLib.command(*prepareSeekCommandLocked(arrayOf("seek", "0", "absolute+exact")))
+    val duration = MPVLib.getPropertyDouble("duration")?.takeIf { it.isFinite() && it > 0.0 } ?: return null
+    val position = MPVLib.getPropertyDouble("time-pos")?.takeIf { it.isFinite() } ?: return null
+    if (position < duration - 2.0) return null
+    return prepareSeekCommandLocked(arrayOf("seek", "0", "absolute+exact"))
   }
 
   /** Atomically toggles pause so rapid UI/media-button taps cannot race separate reads and writes. */
-  fun togglePause(): Boolean? =
-    withCore(default = null) {
-      val currentPaused =
-        if (_state.value.phase == PlaybackPhase.LOADING) {
-          desiredPaused
-        } else {
-          MPVLib.getPropertyBoolean("pause") ?: desiredPaused
-        }
-      val nextPaused = !currentPaused
-      AudiobookPlayback.onPauseRequested(nextPaused)
-      if (!nextPaused && _state.value.phase != PlaybackPhase.LOADING) prepareResumeFromEofLocked()
-      desiredPaused = nextPaused
-      if (_state.value.phase != PlaybackPhase.LOADING) {
-        MPVLib.setPropertyBoolean("pause", nextPaused)
+  fun togglePause(): Boolean? {
+    var notifyPausePos: Double? = null
+    val result =
+      withNativeRead(default = null) {
+        var resumeSeekCommand: Array<out String>? = null
+        val nextPaused =
+          stateLock.withLock {
+            if (bitPerfectActive) {
+              val next = !desiredPaused
+              desiredPaused = next
+              if (next) bitPerfectPlayer?.pause() else bitPerfectPlayer?.resume()
+              updateState { it.copy(paused = next) }
+              propBoolean.emit("pause", next)
+              notifyPausePos = bitPerfectPositionSec
+              return@withLock next
+            }
+            if (!nativeCoreReady) return@withLock null
+            val currentPaused =
+              if (_state.value.phase == PlaybackPhase.LOADING) {
+                desiredPaused
+              } else {
+                MPVLib.getPropertyBoolean("pause") ?: desiredPaused
+              }
+            val next = !currentPaused
+            AudiobookPlayback.onPauseRequested(next)
+            if (!next && _state.value.phase != PlaybackPhase.LOADING) {
+              resumeSeekCommand = prepareResumeFromEofCommandLocked()
+            }
+            desiredPaused = next
+            if (_state.value.phase != PlaybackPhase.LOADING) {
+              MPVLib.setPropertyBoolean("pause", next)
+            }
+            updateState { it.copy(paused = next) }
+            propBoolean.emit("pause", next)
+            refreshBufferingState()
+            next
+          }
+        resumeSeekCommand?.let { MPVLib.command(*it) }
+        nextPaused
       }
-      updateState { it.copy(paused = nextPaused) }
-      propBoolean.emit("pause", nextPaused)
-      refreshBufferingState()
-      nextPaused
-    }
+    notifyPausePos?.let { pos -> if (result != null) notifyBitPerfectPauseObservers(result, pos) }
+    return result
+  }
 
-  fun getPropertyString(property: String): String? = withReadyCore(null) { MPVLib.getPropertyString(property) }
+  fun getPropertyString(property: String): String? {
+    if (bitPerfectActive) {
+      return when (property) {
+        "audio-params/format" -> bitPerfectFormat
+        "audio-codec-name", "current-tracks/audio/codec" -> bitPerfectCodec
+        "current-tracks/audio/codec-profile" -> null
+        "metadata/by-key/BITS_PER_SAMPLE", "metadata/by-key/bits_per_sample" -> bitPerfectBitsPerSample
+        "audio-params/channels", "audio-params/hr-channels" ->
+          when (bitPerfectChannelCount) {
+            1 -> "mono"
+            2 -> "stereo"
+            else -> bitPerfectChannelCount?.toString()
+          }
+        "path" -> _state.value.currentItem?.playableUri
+        else -> null
+      }
+    }
+    return withReadyNativeRead(null) { MPVLib.getPropertyString(property) }
+  }
 
   /**
    * The current item's source in a form that still resolves after this session ends.
@@ -1708,7 +2475,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     return host == "127.0.0.1" || host == "localhost" || host == "0.0.0.0" || host == "::1"
   }
 
-  fun getPropertyNode(property: String): MPVNode? = withReadyCore(null) { MPVLib.getPropertyNode(property) }
+  fun getPropertyNode(property: String): MPVNode? = withReadyNativeRead(null) { MPVLib.getPropertyNode(property) }
 
   /**
    * Runs [block] atomically against [generation]'s loaded file.
@@ -1751,14 +2518,21 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     if (spatialAudioObserverStarted) return
     spatialAudioObserverStarted = true
     nativeEvents.launch {
-      combine(
-        audioPreferences.spatialAudio.changes(),
-        audioPreferences.spatialAudioMode.changes(),
-        audioPreferences.audioChannels.changes(),
-      ) { enabled, mode, _ -> Pair(enabled, mode) }
+      combine<Any?, Unit>(
+        listOf(
+          audioPreferences.spatialAudio.changes(),
+          audioPreferences.spatialAudioMode.changes(),
+          audioPreferences.audioChannels.changes(),
+          audioPreferences.crossfeedEnabled.changes(),
+          audioPreferences.channelBalance.changes(),
+          audioPreferences.bitPerfectAudio.changes(),
+        ),
+      ) { }
         .collect {
-          nativeLock.withLock {
-            applySpatialAudioLocked()
+          nativeLifecycleLock.read {
+            stateLock.withLock {
+              applySpatialAudioLocked()
+            }
           }
         }
     }
@@ -1786,6 +2560,39 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     return SPATIAL_AUDIO_FILTER
   }
 
+  private fun desiredBalanceFilterLocked(): String? {
+    if (!nativeCoreReady ||
+      MpvConfigOverridePolicy.isOwnedByMpvConf("af") ||
+      audioPreferences.bitPerfectAudio.get()
+    ) return null
+    val current = _state.value
+    if (current.currentItem == null || loadedGeneration != current.generation ||
+      current.phase !in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND)
+    ) return null
+    if (MPVLib.getPropertyString("audio-params/format")?.startsWith("spdif") == true ||
+      MPVLib.getPropertyString("audio-out-params/format")?.startsWith("spdif") == true
+    ) return null
+
+    val crossfeed = audioPreferences.crossfeedEnabled.get()
+    val balance = audioPreferences.channelBalance.get().coerceIn(-1f, 1f)
+    if (!crossfeed && kotlin.math.abs(balance) < 0.03f) return null
+
+    val channels = MPVLib.getPropertyInt("audio-params/channel-count") ?: 2
+    val leftGain = (1f - balance.coerceAtLeast(0f)).coerceIn(0f, 1f)
+    val rightGain = (1f + balance.coerceAtMost(0f)).coerceIn(0f, 1f)
+    fun fmt(v: Float): String = String.format(java.util.Locale.US, "%.2f", v)
+
+    val panArgs =
+      if (channels <= 1) {
+        "pan=stereo|c0=${fmt(leftGain)}*c0|c1=${fmt(rightGain)}*c0"
+      } else if (crossfeed) {
+        "pan=stereo|c0=${fmt(0.82f * leftGain)}*c0+${fmt(0.18f * leftGain)}*c1|c1=${fmt(0.82f * rightGain)}*c1+${fmt(0.18f * rightGain)}*c0"
+      } else {
+        "pan=stereo|c0=${fmt(leftGain)}*c0|c1=${fmt(rightGain)}*c1"
+      }
+    return "@$BALANCE_AUDIO_LABEL:lavfi=[$panArgs]"
+  }
+
   private fun applySpatialAudioLocked() {
     if (!nativeCoreReady || MpvConfigOverridePolicy.isOwnedByMpvConf("af")) return
     runCatching {
@@ -1803,6 +2610,27 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     }.onFailure { error ->
       appliedSpatialFilter = null
       Log.w(TAG, "Unable to update spatial audio", error)
+    }
+
+    runCatching {
+      val desiredBalance = desiredBalanceFilterLocked()
+      val filters = MPVLib.getPropertyNode("af")?.toObject<List<JsonObject>>(Json).orEmpty()
+      val balancePresent = filters.any { (it["label"] as? JsonPrimitive)?.content == BALANCE_AUDIO_LABEL }
+      if (desiredBalance == null) {
+        if (balancePresent) {
+          MPVLib.command("af", "remove", "@$BALANCE_AUDIO_LABEL")
+        }
+        appliedBalanceFilter = null
+      } else if (!balancePresent || appliedBalanceFilter != desiredBalance) {
+        if (balancePresent) {
+          MPVLib.command("af", "remove", "@$BALANCE_AUDIO_LABEL")
+        }
+        MPVLib.command("af", "add", desiredBalance)
+        appliedBalanceFilter = desiredBalance
+      }
+    }.onFailure { error ->
+      appliedBalanceFilter = null
+      Log.w(TAG, "Unable to update channel balance / crossfeed", error)
     }
   }
 
@@ -1843,16 +2671,25 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
       // A preference update can race with a shader install. Enforce the composition boundary
       // under the same native lock, rather than trusting a blend value calculated before it.
       val spatialFilter = if (property == "af") desiredSpatialFilterLocked() else null
+      val balanceFilter = if (property == "af") desiredBalanceFilterLocked() else null
       val spatialLabel = spatialFilter?.substringBefore(':')
-      val valueWithSpatial = when {
-        property == "blend-subtitles" && isAmbientShaderActive -> "no"
-        spatialFilter != null && !value.contains("$spatialLabel:") ->
-          listOf(value, spatialFilter).filter { it.isNotBlank() }.joinToString(",")
-        else -> value
-      }
-      MPVLib.setPropertyString(property, valueWithSpatial)
+      val balanceLabel = balanceFilter?.substringBefore(':')
+      val valueWithSessionFilters =
+        if (property == "blend-subtitles" && isAmbientShaderActive) {
+          "no"
+        } else if (property == "af") {
+          buildList {
+            if (value.isNotBlank()) add(value)
+            if (spatialFilter != null && !value.contains("$spatialLabel:")) add(spatialFilter)
+            if (balanceFilter != null && !value.contains("$balanceLabel:")) add(balanceFilter)
+          }.joinToString(",")
+        } else {
+          value
+        }
+      MPVLib.setPropertyString(property, valueWithSessionFilters)
       if (property == "af") {
         appliedSpatialFilter = spatialFilter
+        appliedBalanceFilter = balanceFilter
         applySpatialAudioLocked()
       }
       when (property) {
@@ -1862,7 +2699,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     }
   }
 
-  fun grabThumbnail(dimension: Int): Bitmap? = withCore(null) { MPVLib.grabThumbnail(dimension) }
+  fun grabThumbnail(dimension: Int): Bitmap? = withNativeRead(null) { MPVLib.grabThumbnail(dimension) }
 
   fun grabThumbnailFast(
     path: String,
@@ -1870,15 +2707,15 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     dimension: Int,
     useHwDec: Boolean = true,
   ): Bitmap? {
-    // Fast thumbnails use their own native player. Holding nativeLock while they decode a
+    // Fast thumbnails use their own native player. Holding stateLock while they decode a
     // network/keyframe-heavy source blocks every command sent to the active player, including
     // seek, pause and surface updates. Only snapshot core availability under the lock.
-    if (!nativeLock.withLock { initialized }) return null
+    if (!stateLock.withLock { initialized }) return null
     return MPVLib.grabThumbnailFast(path, position, dimension, useHwDec)
   }
 
   fun setThumbnailJavaVM(context: Context) {
-    withCore(Unit) { MPVLib.setThumbnailJavaVM(context.applicationContext) }
+    withNativeRead(Unit) { MPVLib.setThumbnailJavaVM(context.applicationContext) }
   }
 
   /**
@@ -1892,7 +2729,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     mimeType: String = "application/octet-stream",
     expectedGeneration: Long? = null,
   ): String? =
-    nativeLock.withLock {
+    stateLock.withLock {
       if (!initialized || (expectedGeneration != null && _state.value.generation != expectedGeneration)) {
         return@withLock null
       }
@@ -1912,7 +2749,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     }
 
   fun unregisterAuxiliaryNetworkStream(uri: String) {
-    val registration = nativeLock.withLock { auxiliaryNetworkStreams.remove(uri) }
+    val registration = stateLock.withLock { auxiliaryNetworkStreams.remove(uri) }
     registration?.let(::releaseNetworkStream)
   }
 
@@ -2010,31 +2847,33 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     eventId: Int,
     data: MPVNode,
   ) {
+    var sendStopCommand = false
     val shouldForward =
-      nativeLock.withLock {
-        when (eventId) {
-          MPVLib.MpvEvent.MPV_EVENT_START_FILE -> {
-            // loadfile 'replace' commands can coalesce inside one mpv dispatch batch, in which case
-            // mpv only ever starts the newest target and emits a single START_FILE for it. Any
-            // per-load FIFO desyncs permanently on that skip, so the started file is always
-            // attributed to the latest requested generation.
-            if (_state.value.phase != PlaybackPhase.STOPPING) {
-              updateState { it.copy(phase = PlaybackPhase.LOADING, activeGeneration = it.generation) }
-              applySpatialAudioLocked()
+      nativeLifecycleLock.read {
+        stateLock.withLock {
+          when (eventId) {
+            MPVLib.MpvEvent.MPV_EVENT_START_FILE -> {
+              // loadfile 'replace' commands can coalesce inside one mpv dispatch batch, in which case
+              // mpv only ever starts the newest target and emits a single START_FILE for it. Any
+              // per-load FIFO desyncs permanently on that skip, so the started file is always
+              // attributed to the latest requested generation.
+              if (_state.value.phase != PlaybackPhase.STOPPING) {
+                updateState { it.copy(phase = PlaybackPhase.LOADING, activeGeneration = it.generation) }
+                applySpatialAudioLocked()
+              }
+              if (supersededStopGeneration != 0L && _state.value.generation > supersededStopGeneration) {
+                // libmpv normally delivers the old STOP END_FILE before START_FILE for the replacement.
+                // Once the new file has started, do not let this marker affect a later genuine stop.
+                supersededStopGeneration = 0L
+              }
+              true
             }
-            if (supersededStopGeneration != 0L && _state.value.generation > supersededStopGeneration) {
-              // libmpv normally delivers the old STOP END_FILE before START_FILE for the replacement.
-              // Once the new file has started, do not let this marker affect a later genuine stop.
-              supersededStopGeneration = 0L
-            }
-            true
-          }
-          MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
-            val current = _state.value
-            if (current.phase == PlaybackPhase.STOPPING) {
-              runCatching { MPVLib.command("stop") }
-              return@withLock true
-            }
+            MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+              val current = _state.value
+              if (current.phase == PlaybackPhase.STOPPING) {
+                sendStopCommand = true
+                return@withLock true
+              }
             supersededStopGeneration = 0L
             loadedGeneration = current.generation
             pendingEofSeekGeneration = null
@@ -2141,7 +2980,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
             }
             if (current.phase == PlaybackPhase.STOPPING) {
               if (reason == EndFileReason.REDIRECT) {
-                runCatching { MPVLib.command("stop") }
+                sendStopCommand = true
               } else {
                 finalizeStopLocked()
               }
@@ -2215,6 +3054,11 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
           }
           else -> true
         }
+        }.also {
+          if (sendStopCommand && nativeCoreReady) {
+            runCatching { MPVLib.command("stop") }
+          }
+        }
       }
 
     if (shouldForward) {
@@ -2228,7 +3072,12 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
    * only paused-for-cache establishes that playback is actually waiting for buffered media.
    */
   private fun refreshBufferingState() {
-    nativeLock.withLock {
+    if (bitPerfectActive) {
+      updateState { it.copy(bufferingReason = null) }
+      return
+    }
+    nativeLifecycleLock.read {
+      stateLock.withLock {
       val current = _state.value
       val loadedItem = loadedPlaybackItem
       val canBuffer =
@@ -2257,6 +3106,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
       }
       updateState { it.copy(bufferingReason = reason) }
     }
+    }
   }
 
   private fun activeFileUsesNetworkLocked(): Boolean {
@@ -2283,7 +3133,17 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
 
   private fun publishTimelinePropertiesLocked() {
     TIMELINE_PROPERTIES.forEach { property ->
-      val value = MPVLib.getPropertyDouble(property)
+      val value =
+        if (bitPerfectActive) {
+          when (property) {
+            "time-pos" -> bitPerfectPositionSec
+            "duration" -> bitPerfectDurationSec
+            "time-remaining" -> bitPerfectDurationSec?.let { (it - bitPerfectPositionSec).coerceAtLeast(0.0) }
+            else -> null
+          }
+        } else {
+          MPVLib.getPropertyDouble(property)
+        }
       propInt.emit(property, value?.toInt())
       propLong.emit(property, value?.toLong())
       propDouble.emit(property, value)
@@ -2320,6 +3180,8 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
   /** Only a matching END_FILE reason=eof may drive repeat, queue advance, or close-after-end. */
   internal fun isNaturalEndFile(data: MPVNode): Boolean = parseEndFileReason(data) == EndFileReason.EOF
 
+  internal fun isErrorEndFile(data: MPVNode): Boolean = parseEndFileReason(data) == EndFileReason.ERROR
+
   private fun parseEndFileError(data: MPVNode): String? =
     sequenceOf(data["error"], data["file_error"])
       .mapNotNull { node -> node?.asString() ?: node?.asInt()?.toString() }
@@ -2344,9 +3206,11 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     val token = ++playbackTransitionAudioGuardToken
     playbackTransitionAudioGuardHandler.postDelayed(
       {
-        nativeLock.withLock {
-          if (!initialized || token != playbackTransitionAudioGuardToken) return@withLock
-          clearPlaybackTransitionAudioGuardLocked(restoreMute = true)
+        nativeLifecycleLock.read {
+          stateLock.withLock {
+            if (!initialized || token != playbackTransitionAudioGuardToken) return@withLock
+            clearPlaybackTransitionAudioGuardLocked(restoreMute = true)
+          }
         }
       },
       delayMs,
@@ -2523,9 +3387,36 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
   private fun applyDeferredVideoSelectionLocked() {
     val current = _state.value
     if (deferredVideoSelectionGeneration != current.generation) return
+    if (current.currentItem?.preferAudioMode == true) return
     if (!rendererOutputReady || !current.surfaceAttached || loadedGeneration != current.generation) return
-    MPVLib.setPropertyString("vid", "auto")
+    restoreVideoTrackFromAudioModeLocked(current.generation)
     deferredVideoSelectionGeneration = null
+  }
+
+  private fun syncVideoKeyframeAfterTrackEnableLocked() {
+    val current = _state.value
+    val pos = MPVLib.getPropertyDouble("time-pos") ?: return
+    val duration = MPVLib.getPropertyDouble("duration") ?: return
+    if (!pos.isFinite() || pos <= 0.5 || !duration.isFinite() || duration <= 0.0) return
+    val hasExternalAudio = !current.currentItem?.externalAudioUrl.isNullOrBlank()
+    val flags = if (hasExternalAudio) "absolute+exact" else "absolute+keyframes"
+    MPVLib.command("seek", String.format(java.util.Locale.US, "%.3f", pos), flags)
+  }
+
+  private fun restoreVideoTrackFromAudioModeLocked(expectedGeneration: Long) {
+    val restoreVid = audioModeSuspendedVideoTrack
+    audioModeSuspendedVideoTrack = null
+    if (restoreVid != null && restoreVid > 0) {
+      MPVLib.setPropertyInt("vid", restoreVid)
+    } else {
+      MPVLib.setPropertyString("vid", "auto")
+    }
+    if (pendingAudioToVideoKeyframeSyncGeneration == expectedGeneration ||
+      loadedGeneration == expectedGeneration
+    ) {
+      pendingAudioToVideoKeyframeSyncGeneration = null
+      syncVideoKeyframeAfterTrackEnableLocked()
+    }
   }
 
   /** Synchronous property writes plus readback confirm deselection before any vo/wid update. */
@@ -2550,6 +3441,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
   private fun restoreSuspendedVideoTrackLocked() {
     val suspended = suspendedVideoTrack ?: return
     val current = _state.value
+    if (current.currentItem?.preferAudioMode == true) return
     if (suspended.generation != current.generation) {
       suspendedVideoTrack = null
       return
@@ -2567,6 +3459,9 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
       .onSuccess {
         suspendedVideoTrack = null
         deferredVideoSelectionGeneration = null
+        // Re-enabling vid mid-GOP leaves inter-frame decoders (VP9/H264) black until the next
+        // keyframe (~5s). Sync cleanly to a keyframe so the video frame draws immediately.
+        syncVideoKeyframeAfterTrackEnableLocked()
         Log.d(TAG, "Restored video track ${suspended.id} after Surface reattachment")
       }.onFailure { error ->
         Log.w(TAG, "Failed to restore video track ${suspended.id} after Surface reattachment", error)
@@ -2579,45 +3474,91 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
    * network instead of on every core init. A local file never pays for them.
    */
   private fun applyStreamingOptionsLocked(playableUri: String) {
-    if (streamingOptionsApplied) return
     if (!playableUri.requiresStreamingOptions()) return
     val context = applicationContext ?: return
-    streamingOptionsApplied = true
+    val viaLoopbackProxy = playableUri.startsWith("http://127.0.0.1:")
 
-    // Use adaptive HLS bitrate selection to avoid forcing the heaviest stream profile.
-    // This reduces thermal load and helps prevent jitter/rebuffering on long sessions.
-    setPropertyString("hls-bitrate", "no")
-    setPropertyString("cookies", "yes")
-    setPropertyString("cookies-file", AndroidCookieJar.playbackCookieFile(context).absolutePath)
-    setPropertyString("cache", "auto")
-    setPropertyString("cache-pause", "yes")
-    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-    val isLowRam = am?.isLowRamDevice == true
-    val demuxerCache = if (isLowRam) "32MiB" else "64MiB"
-    val demuxerBackCache = if (isLowRam) "16MiB" else "32MiB"
-    setPropertyString("demuxer-max-bytes", demuxerCache)
-    setPropertyString("demuxer-max-back-bytes", demuxerBackCache)
-    setPropertyString("tls-verify", "yes")
-    setPropertyString("tls-ca-file", "${context.filesDir.path}/cacert.pem")
-    // Recover boundedly from transient HTTP/TLS disconnects, including non-seekable live inputs.
-    // Do not use reconnect_at_eof globally: a legitimate VOD EOF must still finish normally.
-    setPropertyString(
-      "demuxer-lavf-o",
-      "http_persistent=0,reconnect=1,reconnect_on_network_error=1,reconnect_streamed=1," +
-        "reconnect_delay_max=5,reconnect_max_retries=5,reconnect_delay_total_max=20",
-    )
+    if (!streamingOptionsApplied) {
+      streamingOptionsApplied = true
+
+      // Use adaptive HLS bitrate selection to avoid forcing the heaviest stream profile.
+      // This reduces thermal load and helps prevent jitter/rebuffering on long sessions.
+      setPropertyString("hls-bitrate", "no")
+      setPropertyString("cookies", "yes")
+      setPropertyString("cookies-file", AndroidCookieJar.playbackCookieFile(context).absolutePath)
+      setPropertyString("cache", "auto")
+      setPropertyString("cache-pause", "yes")
+      setPropertyString("demuxer-seekable-cache", "yes")
+      val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+      val isLowRam = am?.isLowRamDevice == true
+      val demuxerCache = if (isLowRam) "32MiB" else "64MiB"
+      val demuxerBackCache = if (isLowRam) "16MiB" else "32MiB"
+      setPropertyString("demuxer-max-bytes", demuxerCache)
+      setPropertyString("demuxer-max-back-bytes", demuxerBackCache)
+      setPropertyString("tls-verify", "yes")
+      ensureCaCertificateBundle(context)?.let { caBundle ->
+        setPropertyString("tls-ca-file", caBundle.absolutePath)
+      }
+      // Recover boundedly from transient HTTP/TLS disconnects, including non-seekable live inputs.
+      // Do not use reconnect_at_eof globally: a legitimate VOD EOF must still finish normally.
+      setPropertyString(
+        "demuxer-lavf-o",
+        "http_persistent=0,reconnect=1,reconnect_on_network_error=1,reconnect_streamed=1," +
+          "reconnect_delay_max=5,reconnect_max_retries=5,reconnect_delay_total_max=20",
+      )
+      Log.d(TAG, "Applied streaming options for the first network item of this core")
+    }
+
     // demuxer-lavf-o only reaches demuxer-internal opens (HLS/DASH segments). The primary http(s)
     // URL is opened by stream_lavf, which reads stream-lavf-o; without it a dropped connection or
     // one failed seek-reopen permanently stalls network playback (endless buffering). Persistent
     // connections are pointless against the loopback proxies, which close every response.
-    val viaLoopbackProxy = playableUri.startsWith("http://127.0.0.1:")
-    setPropertyString(
-      "stream-lavf-o",
-      (if (viaLoopbackProxy) "http_persistent=0," else "") +
-        "reconnect=1,reconnect_on_network_error=1,reconnect_on_http_error=5xx," +
-        "reconnect_streamed=1,reconnect_delay_max=5,reconnect_max_retries=5,reconnect_delay_total_max=20",
-    )
-    Log.d(TAG, "Applied streaming options for the first network item of this core")
+    if (appliedStreamLavfLoopback != viaLoopbackProxy) {
+      appliedStreamLavfLoopback = viaLoopbackProxy
+      setPropertyString(
+        "stream-lavf-o",
+        (if (viaLoopbackProxy) "http_persistent=0," else "") +
+          "reconnect=1,reconnect_on_network_error=1,reconnect_on_http_error=5xx," +
+          "reconnect_streamed=1,reconnect_delay_max=5,reconnect_max_retries=5,reconnect_delay_total_max=20",
+      )
+    }
+  }
+
+  private fun ensureCaCertificateBundle(context: Context): File? {
+    val bundleFile = File(context.filesDir, "cacert.pem")
+    if (bundleFile.isFile && bundleFile.length() > 4_096L) return bundleFile
+    return runCatching {
+      val tmf =
+        javax.net.ssl.TrustManagerFactory.getInstance(
+          javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm(),
+        )
+      tmf.init(null as java.security.KeyStore?)
+      val x509 = tmf.trustManagers.filterIsInstance<javax.net.ssl.X509TrustManager>().firstOrNull()
+        ?: return@runCatching null
+      val tmpFile = File(context.filesDir, "cacert.pem.tmp")
+      tmpFile.bufferedWriter(Charsets.US_ASCII).use { writer ->
+        for (cert in x509.acceptedIssuers) {
+          val encoded = android.util.Base64.encodeToString(cert.encoded, android.util.Base64.NO_WRAP)
+          writer.appendLine("-----BEGIN CERTIFICATE-----")
+          var i = 0
+          while (i < encoded.length) {
+            val end = minOf(i + 64, encoded.length)
+            writer.appendLine(encoded.substring(i, end))
+            i = end
+          }
+          writer.appendLine("-----END CERTIFICATE-----")
+        }
+      }
+      if (tmpFile.length() > 0L) {
+        tmpFile.renameTo(bundleFile)
+        bundleFile
+      } else {
+        tmpFile.delete()
+        null
+      }
+    }.onFailure { error ->
+      Log.w(TAG, "Failed to export Android CA certificates for libmpv TLS", error)
+    }.getOrNull()
   }
 
   private fun String.requiresStreamingOptions(): Boolean {
@@ -2689,7 +3630,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
   }
 
   private fun releaseActiveNetworkStream() {
-    val registration = nativeLock.withLock { activeNetworkStream.also { activeNetworkStream = null } }
+    val registration = stateLock.withLock { activeNetworkStream.also { activeNetworkStream = null } }
     registration?.let(::releaseNetworkStream)
   }
 
@@ -2701,7 +3642,7 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
 
   private fun releaseAuxiliaryNetworkStreams() {
     val registrations =
-      nativeLock.withLock {
+      stateLock.withLock {
         auxiliaryNetworkStreams.values.toList().also { auxiliaryNetworkStreams.clear() }
       }
     registrations.forEach(::releaseNetworkStream)
@@ -2734,25 +3675,50 @@ internal fun userScriptsNeedReload(currentKey: String): Boolean {
     propNode.reobserve()
   }
 
+  private inline fun <T> withNativeRead(
+    default: T,
+    allowInitializing: Boolean = false,
+    block: () -> T,
+  ): T =
+    nativeLifecycleLock.read {
+      if (!nativeCoreReady && !(allowInitializing && _state.value.phase == PlaybackPhase.INITIALIZING)) {
+        return@read default
+      }
+      block()
+    }
+
+  private inline fun <T> withReadyNativeRead(
+    default: T,
+    block: () -> T,
+  ): T =
+    nativeLifecycleLock.read {
+      if (!nativeCoreReady) return@read default
+      block()
+    }
+
   private inline fun <T> withCore(
     default: T,
     allowInitializing: Boolean = false,
     block: () -> T,
   ): T =
-    nativeLock.withLock {
-      if (!nativeCoreReady && !(allowInitializing && _state.value.phase == PlaybackPhase.INITIALIZING)) {
-        return@withLock default
+    nativeLifecycleLock.read {
+      stateLock.withLock {
+        if (!nativeCoreReady && !(allowInitializing && _state.value.phase == PlaybackPhase.INITIALIZING)) {
+          return@withLock default
+        }
+        block()
       }
-      block()
     }
 
   private inline fun <T> withReadyCore(
     default: T,
     block: () -> T,
   ): T =
-    nativeLock.withLock {
-      if (!nativeCoreReady) return@withLock default
-      block()
+    nativeLifecycleLock.read {
+      stateLock.withLock {
+        if (!nativeCoreReady) return@withLock default
+        block()
+      }
     }
 
   private inline fun updateState(transform: (PlaybackSessionState) -> PlaybackSessionState) {

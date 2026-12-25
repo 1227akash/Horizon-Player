@@ -9,6 +9,8 @@
 
 package app.video.player.ui.browser.videolist
 
+import app.video.player.ui.components.AppTooltipIconButton
+
 import android.content.Intent
 import android.os.Environment
 import app.video.player.ui.components.AppToast as Toast
@@ -91,6 +93,9 @@ import app.video.player.presentation.components.captureLiquidGlassBackdrop
 import app.video.player.ui.browser.components.BrowserBottomBar
 import app.video.player.ui.browser.components.rememberBrowserBottomBarBackdrop
 import app.video.player.ui.browser.components.BrowserTopBar
+import app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding
+import app.video.player.ui.browser.components.ProvideBrowserTopBarBackdrop
+import app.video.player.ui.browser.components.withoutTop
 import app.video.player.ui.browser.components.mediaItemMotion
 import app.video.player.ui.browser.components.ExpressiveScrollBar
 import app.video.player.ui.browser.components.fastScrollGlyph
@@ -378,6 +383,7 @@ data class VideoListScreen(
 
     val bottomBarBackdrop = rememberBrowserBottomBarBackdrop()
 
+    app.video.player.ui.browser.components.ProvideBrowserTopBarBackdrop { topBarSourceModifier ->
     Box(modifier = Modifier.fillMaxSize()) {
       Scaffold(
         modifier =
@@ -398,7 +404,9 @@ data class VideoListScreen(
               Icon(Icons.RoundedFilled.Search, contentDescription = stringResource(R.string.settings_search_title))
             },
             trailingIcon = {
-              IconButton(
+              AppTooltipIconButton(
+                tooltipTitle = stringResource(R.string.generic_cancel),
+                tooltipDescription = "Close video search",
                 onClick = {
                   internalIsSearching = false
                   internalSearchQuery = ""
@@ -533,7 +541,10 @@ data class VideoListScreen(
     ) { padding ->
       val autoScrollToLastPlayed by browserPreferences.autoScrollToLastPlayed.collectAsState()
 
-      Box(modifier = Modifier.fillMaxSize()) {
+      androidx.compose.runtime.CompositionLocalProvider(
+        app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding provides padding.calculateTopPadding(),
+      ) {
+      Box(modifier = Modifier.fillMaxSize().then(topBarSourceModifier)) {
         VideoListContent(
           folderId = bucketId,
           videosWithInfo = displayedVideosWithInfo,
@@ -563,7 +574,7 @@ data class VideoListScreen(
           },
           onVideoLongClick = { video -> if (!archiveFolder) selectionManager.handleLongClick(video) },
           isFabVisible = isFabVisible,
-          modifier = Modifier.padding(padding),
+          modifier = Modifier.padding(padding.withoutTop()),
           showFloatingBottomBar = showFloatingBottomBar,
           mediaLayoutMode = mediaLayoutMode,
           isAudio = isAudio,
@@ -571,6 +582,7 @@ data class VideoListScreen(
           isDualPane = isDualPane,
           pinnedVideoPaths = if (archiveFolder) emptySet() else pinnedVideoPaths,
         )
+      }
       }
     }
 
@@ -630,6 +642,7 @@ data class VideoListScreen(
         modifier = Modifier.padding(bottom = 0.dp),
       )
     }
+  }
   }
 
       // Audio folders use the same preferences and card fields as video folders.
@@ -839,6 +852,7 @@ internal fun VideoListContent(
   val configuration = androidx.compose.ui.platform.LocalConfiguration.current
   val density = LocalDensity.current
   val navigationBarHeight = app.video.player.ui.browser.LocalNavigationBarHeight.current
+  val topBarContentPadding = LocalBrowserTopBarContentPadding.current
   val miniPlayerClearance = app.video.player.ui.browser.NavigationBarState.miniPlayerClearance
   val bottomPadding =
     maxOf(
@@ -926,13 +940,13 @@ internal fun VideoListContent(
         icon = Icons.RoundedFilled.VideoLibrary,
         title = stringResource(R.string.ui_scanning_for_videos),
         message = "Please wait while we search your device",
-        modifier = modifier.fillMaxSize().padding(bottom = 80.dp),
+        modifier = modifier.fillMaxSize().padding(top = topBarContentPadding, bottom = 80.dp),
       )
     }
 
     videosWithInfo.isEmpty() && !isLoading && videosWereDeletedOrMoved -> {
       Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().padding(top = topBarContentPadding),
         contentAlignment = Alignment.Center,
       ) {
         EmptyState(
@@ -1134,7 +1148,7 @@ internal fun VideoListContent(
                   PaddingValues(
                     start = contentHorizontalPadding,
                     end = contentHorizontalPadding,
-                    top = 8.dp,
+                    top = topBarContentPadding + 8.dp,
                     bottom = bottomPadding + 8.dp,
                   ),
                 horizontalArrangement = Arrangement.spacedBy(MediaSelectionGridGap),
@@ -1198,7 +1212,7 @@ internal fun VideoListContent(
                   modifier =
                     Modifier
                       .align(Alignment.CenterEnd)
-                      .padding(end = 2.dp, top = 6.dp, bottom = bottomPadding + 6.dp)
+                      .padding(end = 2.dp, top = topBarContentPadding + 6.dp, bottom = bottomPadding + 6.dp)
                       .graphicsLayer { alpha = scrollbarAlpha },
                 )
               }
@@ -1217,7 +1231,7 @@ internal fun VideoListContent(
                   PaddingValues(
                     start = contentHorizontalPadding,
                     end = contentHorizontalPadding,
-                    top = 4.dp,
+                    top = topBarContentPadding + 4.dp,
                     bottom = bottomPadding,
                   ),
               ) {
@@ -1276,7 +1290,7 @@ internal fun VideoListContent(
                   modifier =
                     Modifier
                       .align(Alignment.CenterEnd)
-                      .padding(end = 2.dp, top = 6.dp, bottom = bottomPadding + 6.dp)
+                      .padding(end = 2.dp, top = topBarContentPadding + 6.dp, bottom = bottomPadding + 6.dp)
                       .graphicsLayer { alpha = scrollbarAlpha },
                 )
               }

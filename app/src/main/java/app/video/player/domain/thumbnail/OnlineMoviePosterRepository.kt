@@ -92,7 +92,10 @@ class OnlineMoviePosterRepository(
 ) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val posterDir = File(context.filesDir, "online_posters").apply { mkdirs() }
-  private val memoryCache = LruCache<String, Bitmap>(100)
+  private val memoryCache = app.video.player.utils.memory.BitmapMemoryCache<String>(
+    heapDivisor = if (app.video.player.utils.device.DevicePerformance.isLowEnd) 32 else 16,
+    maxSizeMiB = if (app.video.player.utils.device.DevicePerformance.isLowEnd) 12 else 24,
+  )
   private val negativeCache = LruCache<String, Long>(500)
   private val ongoingFetches = ConcurrentHashMap<String, Job>()
   private val renamedPathAliases = ConcurrentHashMap<String, String>()
@@ -151,11 +154,8 @@ class OnlineMoviePosterRepository(
     return null
   }
 
-  fun getCachedPosterBitmap(
-    video: Video,
-    widthPx: Int = 0,
-    heightPx: Int = 0,
-  ): Bitmap? {
+  /** Memory-only lookup safe for Compose main-thread composition (never touches disk). */
+  fun peekMemoryPosterBitmap(video: Video): Bitmap? {
     if (video.isAudio || !MovieClassifier.shouldFetchOnlinePoster(video)) return null
     val pathKey = video.path.ifBlank { video.uri.toString() }
     memoryCache.get(pathKey)?.let {
@@ -171,7 +171,18 @@ class OnlineMoviePosterRepository(
         }
       }
     }
+    return null
+  }
 
+  fun getCachedPosterBitmap(
+    video: Video,
+    widthPx: Int = 0,
+    heightPx: Int = 0,
+  ): Bitmap? {
+    if (video.isAudio || !MovieClassifier.shouldFetchOnlinePoster(video)) return null
+    peekMemoryPosterBitmap(video)?.let { return it }
+
+    val pathKey = video.path.ifBlank { video.uri.toString() }
     val fileToRead = getCachedPosterFile(video) ?: return null
 
     val bitmap = decodeBitmapFromFile(fileToRead, widthPx, heightPx) ?: return null
@@ -208,7 +219,7 @@ class OnlineMoviePosterRepository(
     val fetchedBitmap = withTimeoutOrNull(timeoutMs) {
       fetchSemaphore.acquire()
       try {
-        downloadPosterForMedia(cleanTitle, parsed.year, parsed.type, video)
+        downloadPosterForMedia(cleanTitle, parsed.year, parsed.type, video, widthPx, heightPx)
       } finally {
         fetchSemaphore.release()
       }
@@ -260,9 +271,11 @@ class OnlineMoviePosterRepository(
     year: String?,
     type: String,
     video: Video,
+    widthPx: Int = 0,
+    heightPx: Int = 0,
   ): Bitmap? {
     val posterUrl = resolvePosterUrl(title, year, type) ?: return null
-    return downloadAndSavePoster(posterUrl, video, title, year)
+    return downloadAndSavePoster(posterUrl, video, title, year, widthPx, heightPx)
   }
 
   private suspend fun resolvePosterUrl(
@@ -393,6 +406,8 @@ class OnlineMoviePosterRepository(
     video: Video,
     title: String,
     year: String?,
+    widthPx: Int = 0,
+    heightPx: Int = 0,
   ): Bitmap? = runCatching {
     val req = Request.Builder()
       .url(posterUrl)
@@ -414,9 +429,30 @@ class OnlineMoviePosterRepository(
         FileOutputStream(titleFile).use { it.write(bytes) }
       }
 
-      BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+      decodeBitmapFromBytes(bytes, widthPx, heightPx)
     }
   }.getOrNull()
+
+  private fun decodeBitmapFromBytes(
+    bytes: ByteArray,
+    widthPx: Int,
+    heightPx: Int,
+  ): Bitmap? {
+    val targetW = maxOf(widthPx, 512)
+    val targetH = maxOf(heightPx, 512)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    val sampleSize = calculateThumbnailSampleSize(bounds.outWidth, bounds.outHeight, 1080, targetW, targetH)
+    return BitmapFactory.decodeByteArray(
+      bytes,
+      0,
+      bytes.size,
+      BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+      },
+    )
+  }
 
   private fun decodeBitmapFromFile(
     file: File,
@@ -424,25 +460,18 @@ class OnlineMoviePosterRepository(
     heightPx: Int = 0,
   ): Bitmap? = runCatching {
     if (!file.canRead() || file.length() < 500) return null
-    if (widthPx > 0 && heightPx > 0) {
-      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-      BitmapFactory.decodeFile(file.absolutePath, bounds)
-      val sampleSize = calculateThumbnailSampleSize(bounds.outWidth, bounds.outHeight, 1080, widthPx, heightPx)
-      BitmapFactory.decodeFile(
-        file.absolutePath,
-        BitmapFactory.Options().apply {
-          inSampleSize = sampleSize
-          inPreferredConfig = Bitmap.Config.ARGB_8888
-        },
-      )
-    } else {
-      BitmapFactory.decodeFile(
-        file.absolutePath,
-        BitmapFactory.Options().apply {
-          inPreferredConfig = Bitmap.Config.ARGB_8888
-        },
-      )
-    }
+    val targetW = maxOf(widthPx, 512)
+    val targetH = maxOf(heightPx, 512)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    val sampleSize = calculateThumbnailSampleSize(bounds.outWidth, bounds.outHeight, 1080, targetW, targetH)
+    BitmapFactory.decodeFile(
+      file.absolutePath,
+      BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+      },
+    )
   }.getOrNull()
 
   /**

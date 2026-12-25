@@ -35,8 +35,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import app.video.player.ui.components.IconSwitch
+import app.video.player.ui.liquidglass.appGlassSurface
+import app.video.player.ui.liquidglass.liquidGlassActive
 import app.video.player.ui.preferences.LocalInsidePreferenceCard
 import app.video.player.ui.preferences.SelectedPreferenceTile
+import app.video.player.ui.preferences.isAndroid17SettingsStyle
+import app.video.player.ui.preferences.settingsFrostedCardBorder
+import app.video.player.ui.preferences.settingsFrostedCardColor
 import app.video.player.ui.preferences.playerSettingSummary
 import app.video.player.ui.preferences.playerSettingAvailability
 import app.video.player.ui.player.controls.components.tvFocusHighlight
@@ -91,9 +96,12 @@ fun SwitchPreference(
       layout = ConnectedLayout.Vertical,
     )
   val insideConnectedCard = LocalInsidePreferenceCard.current
+  val isAndroid17 = isAndroid17SettingsStyle()
+  val glassEnabled = isAndroid17 && !insideConnectedCard && liquidGlassActive()
   val shape = when {
     insideConnectedCard -> MaterialTheme.shapes.small
     groupIndex != null && groupSize != null -> connectedShape
+    isAndroid17 -> androidx.compose.foundation.shape.RoundedCornerShape(22.dp)
     else -> MaterialTheme.shapes.large
   }
   // Inside a connected PreferenceCard the parent owns all tile fills, including selection.
@@ -101,6 +109,7 @@ fun SwitchPreference(
   val containerColor by animateColorAsState(
     targetValue = when {
       insideConnectedCard -> androidx.compose.ui.graphics.Color.Transparent
+      isAndroid17 -> settingsFrostedCardColor(selected = value, isAndroid17 = true)
       // Connected rows in draggable panels need visible fills even when switched off.
       groupIndex != null && groupSize != null ->
         if (value) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.90f)
@@ -116,9 +125,11 @@ fun SwitchPreference(
       modifier
         .fillMaxWidth()
         .then(if (insideConnectedCard && value) Modifier.layoutId(SelectedPreferenceTile) else Modifier)
-        .tvFocusHighlight(shape, enabled = canChange, focusedScale = 1.01f),
+        .tvFocusHighlight(shape, enabled = canChange, focusedScale = 1.01f)
+        .appGlassSurface(shape = shape, containerColor = containerColor, enabled = glassEnabled),
     shape = shape,
-    color = containerColor,
+    color = if (glassEnabled) Color.Transparent else containerColor,
+    border = if (!insideConnectedCard) settingsFrostedCardBorder(isAndroid17 = isAndroid17) else null,
   ) {
     Row(
       modifier =

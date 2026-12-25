@@ -87,9 +87,7 @@ object PlayerPreferencesScreen : Screen {
       rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
       ) { _ -> }
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       contentWindowInsets = settingsContentWindowInsets(),
       topBar = {
         SettingsTopAppBar(
@@ -103,6 +101,7 @@ object PlayerPreferencesScreen : Screen {
           rememberSettingsSearchList(PlayerPreferencesScreen, MaterialTheme.colorScheme.primary)
         LazyColumn(
           state = settingsListState,
+          contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp),
           modifier =
             Modifier
               .fillMaxSize()

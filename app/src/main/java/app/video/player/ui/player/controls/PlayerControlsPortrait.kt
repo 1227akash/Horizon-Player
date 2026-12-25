@@ -110,21 +110,11 @@ fun TopPlayerControlsPortrait(
                   height = titleHeight,
                   horizontalPadding = 14.dp,
                 ) {
-                  Text(
-                    mediaTitle ?: "",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f, fill = false).playerTitleMarquee(),
+                  AnimatedVideoTitleRow(
+                    mediaTitle = mediaTitle,
+                    playlistInfo = viewModel.getPlaylistInfo(),
+                    playlistColor = LocalContentColor.current.copy(alpha = 0.7f),
                   )
-                  viewModel.getPlaylistInfo()?.let { playlistInfo ->
-                    Text(
-                      " • $playlistInfo",
-                      maxLines = 1,
-                      style = MaterialTheme.typography.bodySmall,
-                      color = LocalContentColor.current.copy(alpha = 0.7f),
-                    )
-                  }
                 }
               } else {
                 val titleInteractionSource =
@@ -149,21 +139,11 @@ fun TopPlayerControlsPortrait(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.heightIn(min = titleHeight).padding(horizontal = 14.dp, vertical = 4.dp),
                   ) {
-                    Text(
-                      mediaTitle ?: "",
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                      style = MaterialTheme.typography.titleMedium,
-                      modifier = Modifier.weight(1f, fill = false).playerTitleMarquee(),
+                    AnimatedVideoTitleRow(
+                      mediaTitle = mediaTitle,
+                      playlistInfo = viewModel.getPlaylistInfo(),
+                      playlistColor = LocalContentColor.current.copy(alpha = 0.7f),
                     )
-                    viewModel.getPlaylistInfo()?.let { playlistInfo ->
-                      Text(
-                        " • $playlistInfo",
-                        maxLines = 1,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = LocalContentColor.current.copy(alpha = 0.7f),
-                      )
-                    }
                   }
                 }
               }
@@ -181,40 +161,6 @@ fun TopPlayerControlsPortrait(
           modifier = Modifier.padding(start = 14.dp, top = 4.dp),
           logoHeight = 16.dp,
         )
-      }
-
-      val syncplayManager = org.koin.compose.koinInject<app.video.player.domain.syncplay.SyncplayManager>()
-      val syncplayState by syncplayManager.state.collectAsState()
-
-      androidx.compose.animation.AnimatedVisibility(
-        visible = syncplayState.isConnected,
-        enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { -it },
-        exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically { -it },
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          modifier = Modifier.padding(start = 14.dp, top = 8.dp),
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          Icon(
-            imageVector = Icons.RoundedFilled.CloudDownload,
-            contentDescription = null,
-            modifier = Modifier.size(14.dp),
-            tint = MaterialTheme.colorScheme.tertiary,
-          )
-          Text(
-            text =
-              stringResource(
-                R.string.syncplay_player_status,
-                syncplayState.room.orEmpty(),
-                syncplayState.users.size,
-              ),
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            color = MaterialTheme.colorScheme.tertiary,
-          )
-        }
       }
     }
   }

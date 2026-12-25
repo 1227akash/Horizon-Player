@@ -140,6 +140,8 @@ enum class MpvConfigOverride(
         "sub-outline-size",
         "sub-border-style",
         "sub-shadow-offset",
+        "sub-line-spacing",
+        "sub-ass-line-spacing",
         "sub-scale",
         "sub-pos",
         "sub-margin-x",
@@ -236,16 +238,6 @@ object MpvConfigControlledFeatures {
       "tone-mapping-visualize",
       "glsl-shader-opts",
       "glsl-shaders",
-    )
-
-  val ANIME4K =
-    setOf(
-      "gpu-api",
-      "gpu-context",
-      "glsl-shaders",
-      "opengl-pbo",
-      "opengl-early-flush",
-      "vd-lavc-dr",
     )
 
   val AMBIENT =

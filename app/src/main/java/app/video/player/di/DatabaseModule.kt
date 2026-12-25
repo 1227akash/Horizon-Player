@@ -426,46 +426,28 @@ val MIGRATION_8_9 =
             """.trimIndent(),
           )
 
-          // Copy data from old table, handling missing columns
-          if (hasExternalSubtitles && hasHasBeenWatched) {
-            // Schema is correct, just copy everything
-            db.execSQL(
-              """
-              INSERT INTO `PlaybackStateEntity_new` 
-              SELECT * FROM `PlaybackStateEntity`
-              """.trimIndent(),
-            )
-          } else if (hasExternalSubtitles && !hasHasBeenWatched) {
-            // Missing hasBeenWatched only
-            db.execSQL(
-              """
-              INSERT INTO `PlaybackStateEntity_new` 
-              (`mediaTitle`, `lastPosition`, `playbackSpeed`, `videoZoom`, `sid`, `secondarySid`, 
-               `subDelay`, `subSpeed`, `aid`, `audioDelay`, `timeRemaining`, `externalSubtitles`, `hasBeenWatched`)
-              SELECT `mediaTitle`, `lastPosition`, `playbackSpeed`, `videoZoom`, `sid`, `secondarySid`, 
-                     `subDelay`, `subSpeed`, `aid`, `audioDelay`, `timeRemaining`, `externalSubtitles`, 0
-              FROM `PlaybackStateEntity`
-              """.trimIndent(),
-            )
-          } else {
-            // Has old schema with secondarySubDelay, need to map columns
-            db.execSQL(
-              """
-              INSERT INTO `PlaybackStateEntity_new` 
-              (`mediaTitle`, `lastPosition`, `playbackSpeed`, `videoZoom`, `sid`, `secondarySid`, 
-               `subDelay`, `subSpeed`, `aid`, `audioDelay`, `timeRemaining`, `externalSubtitles`, `hasBeenWatched`)
-              SELECT `mediaTitle`, `lastPosition`, `playbackSpeed`, 
-                     COALESCE(`videoZoom`, 0.0), 
-                     `sid`, 
-                     COALESCE(`secondarySid`, -1), 
-                     `subDelay`, `subSpeed`, `aid`, `audioDelay`, 
-                     COALESCE(`timeRemaining`, 0), 
-                     '', 
-                     0
-              FROM `PlaybackStateEntity`
-              """.trimIndent(),
-            )
-          }
+          // Copy data from old table, mapping any missing legacy columns to their defaults
+          val videoZoomExpr = if (existingColumns.contains("videoZoom")) "COALESCE(`videoZoom`, 0.0)" else "0.0"
+          val secondarySidExpr = if (existingColumns.contains("secondarySid")) "COALESCE(`secondarySid`, -1)" else "-1"
+          val timeRemainingExpr = if (existingColumns.contains("timeRemaining")) "COALESCE(`timeRemaining`, 0)" else "0"
+          val externalSubtitlesExpr = if (hasExternalSubtitles) "COALESCE(`externalSubtitles`, '')" else "''"
+          val hasBeenWatchedExpr = if (hasHasBeenWatched) "COALESCE(`hasBeenWatched`, 0)" else "0"
+          db.execSQL(
+            """
+            INSERT INTO `PlaybackStateEntity_new` 
+            (`mediaTitle`, `lastPosition`, `playbackSpeed`, `videoZoom`, `sid`, `secondarySid`, 
+             `subDelay`, `subSpeed`, `aid`, `audioDelay`, `timeRemaining`, `externalSubtitles`, `hasBeenWatched`)
+            SELECT `mediaTitle`, `lastPosition`, `playbackSpeed`, 
+                   $videoZoomExpr, 
+                   `sid`, 
+                   $secondarySidExpr, 
+                   `subDelay`, `subSpeed`, `aid`, `audioDelay`, 
+                   $timeRemainingExpr, 
+                   $externalSubtitlesExpr, 
+                   $hasBeenWatchedExpr
+            FROM `PlaybackStateEntity`
+            """.trimIndent(),
+          )
 
           // Drop old table and rename new one
           db.execSQL("DROP TABLE `PlaybackStateEntity`")
@@ -758,76 +740,46 @@ val MIGRATION_18_19 =
     }
   }
 
+private fun ensureNavidromeServersTable(db: SupportSQLiteDatabase) {
+  db.execSQL(
+    "CREATE TABLE IF NOT EXISTS `navidrome_servers` (" +
+      "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+      "`name` TEXT NOT NULL, " +
+      "`serverUrl` TEXT NOT NULL, " +
+      "`username` TEXT NOT NULL, " +
+      "`password` TEXT NOT NULL, " +
+      "`token` TEXT NOT NULL DEFAULT '', " +
+      "`authMode` TEXT NOT NULL DEFAULT 'CREDENTIALS', " +
+      "`lastConnected` INTEGER NOT NULL" +
+      ")",
+  )
+  val columns = mutableSetOf<String>()
+  db.query("PRAGMA table_info(navidrome_servers)").use { cursor ->
+    while (cursor.moveToNext()) {
+      columns.add(cursor.getString(cursor.getColumnIndexOrThrow("name")))
+    }
+  }
+  if (!columns.contains("token")) {
+    db.execSQL("ALTER TABLE `navidrome_servers` ADD COLUMN `token` TEXT NOT NULL DEFAULT ''")
+  }
+  if (!columns.contains("authMode")) {
+    db.execSQL("ALTER TABLE `navidrome_servers` ADD COLUMN `authMode` TEXT NOT NULL DEFAULT 'CREDENTIALS'")
+  }
+}
+
 val MIGRATION_19_20 =
   object : Migration(19, 20) {
-    override fun migrate(db: SupportSQLiteDatabase) {
-      db.execSQL(
-        "CREATE TABLE IF NOT EXISTS `navidrome_servers` (" +
-          "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
-          "`name` TEXT NOT NULL, " +
-          "`serverUrl` TEXT NOT NULL, " +
-          "`username` TEXT NOT NULL, " +
-          "`password` TEXT NOT NULL, " +
-          "`token` TEXT NOT NULL DEFAULT '', " +
-          "`authMode` TEXT NOT NULL DEFAULT 'CREDENTIALS', " +
-          "`lastConnected` INTEGER NOT NULL" +
-          ")",
-      )
-      try {
-        db.execSQL("ALTER TABLE `navidrome_servers` ADD COLUMN `token` TEXT NOT NULL DEFAULT ''")
-      } catch (_: Exception) {}
-      try {
-        db.execSQL("ALTER TABLE `navidrome_servers` ADD COLUMN `authMode` TEXT NOT NULL DEFAULT 'CREDENTIALS'")
-      } catch (_: Exception) {}
-    }
+    override fun migrate(db: SupportSQLiteDatabase) = ensureNavidromeServersTable(db)
   }
 
 val MIGRATION_20_21 =
   object : Migration(20, 21) {
-    override fun migrate(db: SupportSQLiteDatabase) {
-      db.execSQL(
-        "CREATE TABLE IF NOT EXISTS `navidrome_servers` (" +
-          "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
-          "`name` TEXT NOT NULL, " +
-          "`serverUrl` TEXT NOT NULL, " +
-          "`username` TEXT NOT NULL, " +
-          "`password` TEXT NOT NULL, " +
-          "`token` TEXT NOT NULL DEFAULT '', " +
-          "`authMode` TEXT NOT NULL DEFAULT 'CREDENTIALS', " +
-          "`lastConnected` INTEGER NOT NULL" +
-          ")",
-      )
-      try {
-        db.execSQL("ALTER TABLE `navidrome_servers` ADD COLUMN `token` TEXT NOT NULL DEFAULT ''")
-      } catch (_: Exception) {}
-      try {
-        db.execSQL("ALTER TABLE `navidrome_servers` ADD COLUMN `authMode` TEXT NOT NULL DEFAULT 'CREDENTIALS'")
-      } catch (_: Exception) {}
-    }
+    override fun migrate(db: SupportSQLiteDatabase) = ensureNavidromeServersTable(db)
   }
 
 val MIGRATION_19_21 =
   object : Migration(19, 21) {
-    override fun migrate(db: SupportSQLiteDatabase) {
-      db.execSQL(
-        "CREATE TABLE IF NOT EXISTS `navidrome_servers` (" +
-          "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
-          "`name` TEXT NOT NULL, " +
-          "`serverUrl` TEXT NOT NULL, " +
-          "`username` TEXT NOT NULL, " +
-          "`password` TEXT NOT NULL, " +
-          "`token` TEXT NOT NULL DEFAULT '', " +
-          "`authMode` TEXT NOT NULL DEFAULT 'CREDENTIALS', " +
-          "`lastConnected` INTEGER NOT NULL" +
-          ")",
-      )
-      try {
-        db.execSQL("ALTER TABLE `navidrome_servers` ADD COLUMN `token` TEXT NOT NULL DEFAULT ''")
-      } catch (_: Exception) {}
-      try {
-        db.execSQL("ALTER TABLE `navidrome_servers` ADD COLUMN `authMode` TEXT NOT NULL DEFAULT 'CREDENTIALS'")
-      } catch (_: Exception) {}
-    }
+    override fun migrate(db: SupportSQLiteDatabase) = ensureNavidromeServersTable(db)
   }
 
 val MIGRATION_21_22 =
@@ -991,6 +943,15 @@ val MIGRATION_25_26 =
     }
   }
 
+val MIGRATION_31_32 =
+  object : Migration(31, 32) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL("DROP TABLE IF EXISTS `jellyfin_servers`")
+      db.execSQL("DROP TABLE IF EXISTS `navidrome_servers`")
+      db.execSQL("DROP TABLE IF EXISTS `audiobookshelf_servers`")
+    }
+  }
+
 val DatabaseModule =
   module {
     single<Json> {
@@ -1037,6 +998,7 @@ val DatabaseModule =
           MIGRATION_28_29,
           MIGRATION_29_30,
           MIGRATION_30_31,
+          MIGRATION_31_32,
         ).build()
     }
 
@@ -1114,60 +1076,6 @@ val DatabaseModule =
     single {
       app.video.player.database.repository.SecureFolderRepository(
         dao = get<HorizonPlayerDatabase>().secureMediaDao(),
-      )
-    }
-
-    single {
-      get<HorizonPlayerDatabase>().jellyfinServerDao()
-    }
-
-    single {
-      app.video.player.data.jellyfin.JellyfinClient(
-        httpClient = get(),
-        json = get(),
-      )
-    }
-
-    single {
-      app.video.player.repository.JellyfinRepository(
-        dao = get(),
-        client = get(),
-      )
-    }
-
-    single {
-      get<HorizonPlayerDatabase>().navidromeServerDao()
-    }
-
-    single {
-      app.video.player.data.navidrome.NavidromeClient(
-        httpClient = get(),
-        json = get(),
-      )
-    }
-
-    single {
-      app.video.player.repository.NavidromeRepository(
-        dao = get(),
-        client = get(),
-      )
-    }
-
-    single {
-      get<HorizonPlayerDatabase>().audiobookshelfServerDao()
-    }
-
-    single {
-      app.video.player.data.audiobookshelf.AudiobookshelfClient(
-        httpClient = get(),
-        json = get(),
-      )
-    }
-
-    single {
-      app.video.player.repository.AudiobookshelfRepository(
-        dao = get(),
-        client = get(),
       )
     }
   }

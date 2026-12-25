@@ -33,6 +33,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.TooltipAnchorPosition
+import app.video.player.ui.components.AppTooltipIconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -159,9 +161,7 @@ data class ControlLayoutEditorScreen(
       )
     }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       contentWindowInsets = settingsContentWindowInsets(),
       topBar = {
         if (embeddedInPlayer) {
@@ -174,9 +174,15 @@ data class ControlLayoutEditorScreen(
             }
           }
         } else TopAppBar(
+          colors = settingsTopBarColors(),
           title = { Text(text = title) },
           navigationIcon = {
-            IconButton(onClick = { backstack.popSafely() }) {
+            AppTooltipIconButton(
+              tooltipTitle = stringResource(R.string.back),
+              tooltipDescription = "Return to previous settings page",
+              onClick = { backstack.popSafely() },
+              anchorPosition = TooltipAnchorPosition.Below,
+            ) {
               AppSymbolIcon(
                 Icons.RoundedFilled.ArrowBack,
                 contentDescription =
@@ -186,7 +192,12 @@ data class ControlLayoutEditorScreen(
             }
           },
           actions = {
-            IconButton(onClick = { showResetDialog = true }) {
+            AppTooltipIconButton(
+              tooltipTitle = stringResource(R.string.pref_layout_reset_default),
+              tooltipDescription = "Restore default control button layout",
+              onClick = { showResetDialog = true },
+              anchorPosition = TooltipAnchorPosition.Below,
+            ) {
               AppSymbolIcon(
                 Icons.RoundedFilled.Refresh,
                 contentDescription =

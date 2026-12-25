@@ -10,7 +10,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -26,6 +25,7 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -71,8 +71,6 @@ import androidx.compose.runtime.withFrameNanos
 import app.video.player.preferences.preference.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -131,23 +129,39 @@ fun LyricsView(
   val state by viewModel.lyricsUiState.collectAsState()
   val playbackState by PlaybackSession.state.collectAsState()
   val isAudiobook = playbackState.currentItem?.audiobook != null
-  val precisePosition by viewModel.precisePosition.collectAsState()
+  val precisePositionState = viewModel.precisePosition.collectAsState()
   val listState = rememberLazyListState()
   val density = LocalDensity.current
   var lyricsViewportPx by remember { mutableIntStateOf(0) }
   var showTranslateDialog by remember { mutableStateOf(false) }
 
-  val currentPosMs = remember(precisePosition, state.syncOffsetMs) {
-    (precisePosition * 1000).toLong() + state.syncOffsetMs
+  val currentPosMsState = remember(state.syncOffsetMs) {
+    derivedStateOf {
+      (precisePositionState.value * 1000).toLong() + state.syncOffsetMs
+    }
   }
   val paused by PlaybackSession.propBoolean["pause"].collectAsState()
   val playbackSpeed by PlaybackSession.propFloat["speed"].collectAsState()
   // Position polls arrive every 50-500ms; per-letter animation needs a per-frame clock.
-  val smoothPositionMs = rememberSmoothedPositionMs(currentPosMs, paused == false, playbackSpeed ?: 1f)
+  val smoothPositionMs = rememberSmoothedPositionMs(currentPosMsState, paused == false, playbackSpeed ?: 1f)
+  val liveActiveLineIndex by remember(state.lyrics) {
+    derivedStateOf {
+      val synced = state.lyrics?.synced
+      if (synced.isNullOrEmpty()) {
+        state.activeLineIndex
+      } else {
+        app.video.player.utils.media.LyricsUtils.getActiveLineIndex(
+          syncedLines = synced,
+          positionMs = smoothPositionMs.value,
+          offsetMs = 0,
+        )
+      }
+    }
+  }
 
   // Keep the active lyric centered without snapping as playback advances.
-  LaunchedEffect(state.activeLineIndex, isLyricsFullscreen, lyricsViewportPx, state.lyrics) {
-    val target = state.activeLineIndex
+  LaunchedEffect(liveActiveLineIndex, isLyricsFullscreen, lyricsViewportPx, state.lyrics) {
+    val target = liveActiveLineIndex
     val syncedLineCount = state.lyrics?.synced?.size ?: 0
     if (target !in 0 until syncedLineCount || lyricsViewportPx <= 0) return@LaunchedEffect
     try {
@@ -321,6 +335,13 @@ fun LyricsView(
             val centerPadding = with(density) { (lyricsViewportPx / 2f).toDp() }
             // A duet puts the answering singer on the opposite edge; a solo song stays centred.
             val hasDuet = remember(activeLyrics) { activeLyrics.synced.any { it.alignEnd } }
+            val lyricsFadeBrush = remember {
+              Brush.verticalGradient(
+                0.0f to Color.Black,
+                0.50f to Color.Black,
+                1.0f to Color.Transparent,
+              )
+            }
             LazyColumn(
               state = listState,
               modifier = Modifier
@@ -329,11 +350,7 @@ fun LyricsView(
                 .drawWithContent {
                   drawContent()
                   drawRect(
-                    brush = Brush.verticalGradient(
-                      0.0f to Color.Black,
-                      0.50f to Color.Black,
-                      1.0f to Color.Transparent,
-                    ),
+                    brush = lyricsFadeBrush,
                     blendMode = BlendMode.DstIn,
                   )
                 },
@@ -345,7 +362,7 @@ fun LyricsView(
                 key = { index, line -> "${line.time}_${index}" },
                 contentType = { _, _ -> "lyric_synced_line" },
               ) { index, line ->
-                val isPrimaryLine = index == state.activeLineIndex
+                val isPrimaryLine = index == liveActiveLineIndex
                 // Voices overlap: a line whose words are still being sung stays lit
                 // after the next one has taken over the cursor.
                 val stillSinging by remember(line) {
@@ -421,36 +438,29 @@ fun LyricsView(
                 val hasTranslation = !transText.isNullOrBlank()
 
                 val distanceFromActive =
-                  if (state.activeLineIndex >= 0) kotlin.math.abs(index - state.activeLineIndex) else 0
+                  if (liveActiveLineIndex >= 0) kotlin.math.abs(index - liveActiveLineIndex) else 0
 
                 val lineAlpha by animateFloatAsState(
                   targetValue =
                     when {
                       isActiveLine -> 1.0f
-                      distanceFromActive == 1 -> 0.74f
-                      distanceFromActive == 2 -> 0.52f
-                      else -> 0.34f
+                      distanceFromActive == 1 -> 0.56f
+                      distanceFromActive == 2 -> 0.36f
+                      else -> 0.22f
                     },
                   animationSpec = tween(durationMillis = if (isActiveLine) 320 else 460, easing = FastOutSlowInEasing),
                   label = "LineAlpha",
                 )
 
                 val lineScale by animateFloatAsState(
-                  targetValue = if (isActiveLine) 1.025f else 0.985f,
-                  animationSpec = spring(dampingRatio = 0.86f, stiffness = 220f),
-                  label = "LineScale",
-                )
-
-                val lineBlur by animateDpAsState(
                   targetValue =
                     when {
-                      isActiveLine || state.activeLineIndex < 0 -> 0.dp
-                      distanceFromActive == 1 -> 2.dp
-                      distanceFromActive == 2 -> 3.5.dp
-                      else -> 5.dp
+                      isActiveLine -> 1.03f
+                      distanceFromActive == 1 -> 0.97f
+                      else -> 0.94f
                     },
-                  animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
-                  label = "LineBlur",
+                  animationSpec = spring(dampingRatio = 0.86f, stiffness = 220f),
+                  label = "LineScale",
                 )
 
                 val activeColor = MaterialTheme.colorScheme.onSurface
@@ -465,16 +475,6 @@ fun LyricsView(
                 Column(
                   modifier = Modifier
                     .fillMaxWidth()
-                    .then(
-                      if (lineBlur > 0.dp) {
-                        Modifier.blur(
-                          lineBlur,
-                          edgeTreatment = BlurredEdgeTreatment(RoundedCornerShape(8.dp)),
-                        )
-                      } else {
-                        Modifier
-                      },
-                    )
                     .graphicsLayer {
                       alpha = lineAlpha
                       scaleX = lineScale
@@ -500,38 +500,36 @@ fun LyricsView(
                     .padding(vertical = 4.dp, horizontal = 6.dp),
                   horizontalAlignment = rowAlignment,
                 ) {
-                  if (leadLit && !isBlankLine && !line.words.isNullOrEmpty()) {
-                    val isRtl = displayText.hasRtlDirection()
-                    CompositionLocalProvider(
-                      LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
-                    ) {
-                      FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = rowArrangement,
-                        verticalArrangement = Arrangement.Center,
-                      ) {
-                        line.words.forEachIndexed { wordIndex, word ->
-                          val wordStartMs = word.time.toLong()
-                          val wordEndMs =
-                            line.words.getOrNull(wordIndex + 1)?.time?.toLong()
-                              ?.takeIf { it > wordStartMs }
-                              ?: line.endTime?.toLong()?.takeIf { it > wordStartMs }
-                              ?: activeLyrics.synced.getOrNull(index + 1)?.time?.toLong()
-                                ?.coerceAtMost(line.time.toLong() + 8_000L)
-                                ?.takeIf { it > wordStartMs }
-                              ?: (wordStartMs + 600L)
-                          AnimatedLyricWord(
-                            word = word,
-                            endTimeMs = wordEndMs,
-                            positionMs = smoothPositionMs,
-                            activeColor = activeColor,
-                            inactiveColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
-                            fontSize = if (isLyricsFullscreen) 30.sp else 26.sp,
-                            isRtl = isRtl,
-                          )
-                        }
-                      }
-                    }
+                  val lineEndMs =
+                    line.endTime?.toLong()?.takeIf { it > line.time.toLong() }
+                      ?: activeLyrics.synced.getOrNull(index + 1)?.time?.toLong()
+                        ?.coerceAtMost(line.time.toLong() + 8_000L)
+                        ?.takeIf { it > line.time.toLong() }
+                      ?: (line.time.toLong() + 4_000L)
+
+                  if (leadLit && !isBlankLine && !line.words.isNullOrEmpty() && displayText == line.line.trim()) {
+                    WaveKaraokeLineText(
+                      words = line.words,
+                      lineStartMs = line.time.toLong(),
+                      lineEndMs = lineEndMs,
+                      positionMs = smoothPositionMs,
+                      activeColor = activeColor,
+                      inactiveColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                      textAlign = rowTextAlign,
+                      fontSize = if (isLyricsFullscreen) 30.sp else 26.sp,
+                      isRtl = displayText.hasRtlDirection(),
+                    )
+                  } else if (leadLit && !isBlankLine) {
+                    WipeSyncedLineText(
+                      text = displayText,
+                      lineStartMs = line.time.toLong(),
+                      lineEndMs = lineEndMs,
+                      positionMs = smoothPositionMs,
+                      activeColor = activeColor,
+                      inactiveColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f),
+                      textAlign = rowTextAlign,
+                      fontSize = if (isLyricsFullscreen) 30.sp else 26.sp,
+                    )
                   } else {
                     Text(
                       text = displayText,
@@ -605,6 +603,13 @@ fun LyricsView(
           }
 
           activeLyrics != null && !activeLyrics.plain.isNullOrEmpty() -> {
+            val plainFadeBrush = remember {
+              Brush.verticalGradient(
+                0.0f to Color.Black,
+                0.50f to Color.Black,
+                1.0f to Color.Transparent,
+              )
+            }
             LazyColumn(
               modifier = Modifier
                 .fillMaxSize()
@@ -612,11 +617,7 @@ fun LyricsView(
                 .drawWithContent {
                   drawContent()
                   drawRect(
-                    brush = Brush.verticalGradient(
-                      0.0f to Color.Black,
-                      0.50f to Color.Black,
-                      1.0f to Color.Transparent,
-                    ),
+                    brush = plainFadeBrush,
                     blendMode = BlendMode.DstIn,
                   )
                 },
@@ -940,31 +941,32 @@ private fun SyncOffsetButton(
  */
 @Composable
 internal fun rememberSmoothedPositionMs(
-  rawPositionMs: Long,
+  rawPositionState: State<Long>,
   isPlaying: Boolean,
   speed: Float,
 ): State<Long> {
-  val smoothed = remember { mutableLongStateOf(rawPositionMs) }
-  val latestRawPositionMs by rememberUpdatedState(rawPositionMs)
+  val smoothed = remember { mutableLongStateOf(rawPositionState.value) }
 
-  LaunchedEffect(rawPositionMs, isPlaying) {
-    if (!isPlaying) smoothed.longValue = rawPositionMs
+  LaunchedEffect(rawPositionState, isPlaying) {
+    if (!isPlaying) {
+      snapshotFlow { rawPositionState.value }.collect { smoothed.longValue = it }
+    }
   }
 
-  LaunchedEffect(isPlaying, speed) {
+  LaunchedEffect(rawPositionState, isPlaying, speed) {
     val playbackRate = speed.coerceIn(0.1f, 8f).toDouble()
     if (!isPlaying) {
-      smoothed.longValue = latestRawPositionMs
+      smoothed.longValue = rawPositionState.value
       return@LaunchedEffect
     }
 
-    var observedRawMs = latestRawPositionMs
+    var observedRawMs = rawPositionState.value
     var anchorRawMs = observedRawMs.toDouble()
     var renderedMs =
-      if (abs(smoothed.longValue - observedRawMs) > 400L) {
+      if (abs(smoothed.longValue - observedRawMs) > 250L) {
         observedRawMs.toDouble()
       } else {
-        maxOf(smoothed.longValue.toDouble(), observedRawMs.toDouble())
+        smoothed.longValue.toDouble()
       }
     var anchorFrameNanos = 0L
     var previousFrameNanos = 0L
@@ -978,12 +980,12 @@ internal fun rememberSmoothedPositionMs(
           return@withFrameNanos
         }
 
-        val rawMs = latestRawPositionMs
+        val rawMs = rawPositionState.value
         var snappedToPoll = false
         if (rawMs != observedRawMs) {
           val anchorElapsedMs = (frameNanos - anchorFrameNanos) / 1_000_000.0
-          val expectedRawMs = anchorRawMs + (anchorElapsedMs * playbackRate).coerceAtMost(800.0)
-          if (rawMs < observedRawMs || abs(rawMs - expectedRawMs) > 400.0) {
+          val expectedRawMs = anchorRawMs + (anchorElapsedMs * playbackRate).coerceAtMost(350.0)
+          if (rawMs < observedRawMs || abs(rawMs - expectedRawMs) > 250.0) {
             renderedMs = rawMs.toDouble()
             snappedToPoll = true
           }
@@ -993,12 +995,12 @@ internal fun rememberSmoothedPositionMs(
         }
 
         val elapsedFromAnchorMs = (frameNanos - anchorFrameNanos) / 1_000_000.0
-        val targetMs = anchorRawMs + (elapsedFromAnchorMs * playbackRate).coerceAtMost(800.0)
+        val targetMs = anchorRawMs + (elapsedFromAnchorMs * playbackRate).coerceAtMost(350.0)
         val frameDeltaMs = ((frameNanos - previousFrameNanos) / 1_000_000.0).coerceIn(0.0, 50.0)
         val predictedMs = renderedMs + frameDeltaMs * playbackRate
-        val correction = 1.0 - exp(-frameDeltaMs / 120.0)
+        val correction = 1.0 - exp(-frameDeltaMs / 100.0)
         val correctedMs = predictedMs + (targetMs - predictedMs) * correction
-        renderedMs = if (snappedToPoll) targetMs else maxOf(renderedMs, correctedMs)
+        renderedMs = if (snappedToPoll) targetMs else correctedMs
         smoothed.longValue = renderedMs.roundToLong()
         previousFrameNanos = frameNanos
       }

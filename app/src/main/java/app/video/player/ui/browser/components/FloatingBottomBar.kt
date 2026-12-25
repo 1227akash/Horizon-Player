@@ -9,6 +9,9 @@
 
 package app.video.player.ui.browser.components
 
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.shadow
+
 import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -47,6 +50,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.video.player.R
+import app.video.player.ui.components.AppTooltipIconButton
 import app.video.player.preferences.AppearancePreferences
 import app.video.player.preferences.preference.collectAsState
 import app.video.player.presentation.components.LiquidGlassBackdrop
@@ -164,8 +168,8 @@ fun BrowserBottomBar(
         androidx.compose.animation.slideInVertically(
           animationSpec =
             androidx.compose.animation.core.spring(
-              dampingRatio = AppMotion.Spatial.ExpressiveDp.dampingRatio,
-              stiffness = AppMotion.Spatial.ExpressiveDp.stiffness,
+              dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+              stiffness = androidx.compose.animation.core.Spring.StiffnessMedium,
             ),
           initialOffsetY = { entranceOffset },
         ) + fadeIn(androidx.compose.animation.core.tween(180))
@@ -293,6 +297,17 @@ fun BrowserBottomBar(
           Row(
             modifier =
               Modifier
+                .shadow(
+                  elevation = 12.dp,
+                  shape = androidx.compose.foundation.shape.CircleShape,
+                  ambientColor = MaterialTheme.colorScheme.primary,
+                  spotColor = MaterialTheme.colorScheme.primary,
+                )
+                .border(
+                  1.dp,
+                  MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                  androidx.compose.foundation.shape.CircleShape,
+                )
                 .onSizeChanged { size ->
                   if (isSelectionMode) {
                     NavigationBarState.selectionBarHeight = with(density) { size.height.toDp() }
@@ -409,7 +424,8 @@ private fun BrowserBottomBarButton(
   tint: Color = MaterialTheme.colorScheme.primary,
 ) {
   if (show) {
-    IconButton(
+    AppTooltipIconButton(
+      tooltipTitle = contentDescription,
       onClick = onClick,
       modifier =
         Modifier

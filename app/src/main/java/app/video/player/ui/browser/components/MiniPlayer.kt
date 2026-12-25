@@ -9,6 +9,8 @@
 
 package app.video.player.ui.browser.components
 
+import androidx.compose.foundation.layout.widthIn
+
 import android.app.Activity
 import android.app.ActivityOptions
 import android.content.Context
@@ -19,7 +21,9 @@ import android.net.Uri
 import android.text.format.DateUtils
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -32,13 +36,18 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,10 +57,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,14 +84,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -100,6 +114,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.video.player.R
+import app.video.player.ui.components.AppTooltipIconButton
 import app.video.player.domain.thumbnail.EmbeddedArtworkResolver
 import app.video.player.domain.thumbnail.getArtwork
 import app.video.player.domain.thumbnail.isLocalArtworkSource
@@ -124,7 +139,7 @@ import app.video.player.ui.player.PlayerActivity
 import app.video.player.ui.player.PlayerSheetDestination
 import app.video.player.ui.player.PlayerSheetTransitions
 import app.video.player.ui.player.TrackNode
-import app.video.player.ui.player.declaredMediaKind
+import app.video.player.ui.player.effectiveMediaKind
 import app.video.player.ui.player.inAppMusicSheetDrag
 import app.video.player.ui.player.playerSheetAnchor
 import app.video.player.ui.player.swipeUpToFullPlayer
@@ -152,8 +167,6 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
   val isServiceRunning by MediaPlaybackService.foregroundActive.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val sessionState by PlaybackSession.state.collectAsStateWithLifecycle()
-  val playerPreferences: PlayerPreferences = koinInject()
-  val enableVideoMiniPlayer by playerPreferences.enableVideoMiniPlayer.collectAsState()
 
   val backstack = LocalBackStack.current
   val currentScreen = backstack.lastOrNull()
@@ -170,13 +183,14 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
   val hasAlbumArt = tracks.any { it.isAlbumArtwork }
 
   val isAudioOnlyItem =
-    when (currentItem?.declaredMediaKind() ?: DeclaredPlaybackMediaKind.UNKNOWN) {
+    when (currentItem?.effectiveMediaKind() ?: DeclaredPlaybackMediaKind.UNKNOWN) {
       DeclaredPlaybackMediaKind.AUDIO -> true
       DeclaredPlaybackMediaKind.VIDEO -> false
       DeclaredPlaybackMediaKind.UNKNOWN -> !hasRealVideo && (hasAlbumArt || tracks.any { it.isAudio })
     }
 
-  val isMiniPlayerAllowed = isAudioOnlyItem
+  // Allow audio items as well as videos continuing in detached background playback.
+  val isMiniPlayerAllowed = isAudioOnlyItem || isServiceRunning
 
   // A full-player collapse lands here before the service flips to foreground; showing the mini
   // player only after that would make it pop out and slide back in under the finished morph.
@@ -193,7 +207,7 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
 
   val hasActiveMedia = (isServiceRunning || collapseHoldId != null || expansionHoldId != null) && currentItem != null &&
     !isSettingsScreen &&
-    !NavigationBarState.isAllMediaTabActive &&
+    !(NavigationBarState.isAllMediaTabActive && NavigationBarState.isHomeTabActive) &&
     isMiniPlayerAllowed &&
     sessionState.phase != PlaybackPhase.IDLE &&
     sessionState.phase != PlaybackPhase.STOPPING &&
@@ -249,9 +263,12 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
       EnterTransition.None
     } else {
       slideInVertically(
-        animationSpec = tween(320, easing = FastOutSlowInEasing),
-        initialOffsetY = { it / 2 },
-      ) + fadeIn(animationSpec = tween(240))
+        animationSpec = androidx.compose.animation.core.spring(
+          dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+          stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+        ),
+        initialOffsetY = { it / 3 },
+      ) + fadeIn(animationSpec = tween(260, easing = FastOutSlowInEasing))
     },
     exit = when {
       expansionHoldId != null || sheetMotion != null || exitAfterToss -> ExitTransition.None
@@ -340,7 +357,7 @@ private fun MiniPlayerContent(
   // Service ownership changes before the Activity animation ends. Keep the same content/height
   // through that handoff; changing to the audio row destroys the Surface and visibly resizes it.
   val isVideoMode = !isAudioOnlyItem && enableVideoMiniPlayer &&
-    (hasRealVideo || currentItem?.declaredMediaKind() == DeclaredPlaybackMediaKind.VIDEO)
+    (hasRealVideo || currentItem?.effectiveMediaKind() == DeclaredPlaybackMediaKind.VIDEO)
 
   val coverArtPath =
     currentItem?.originalUri?.takeIf { it.isNotBlank() }
@@ -349,8 +366,9 @@ private fun MiniPlayerContent(
     ?: audiobook?.book?.coverUri?.takeIf { it.isNotBlank() }
   val artwork =
     rememberMiniPlayerArtwork(
-      pathOrUri = if (isAudioOnlyItem) coverArtPath else null,
-      artworkUri = if (isAudioOnlyItem) effectiveArtworkUri else null,
+      pathOrUri = if (!isVideoMode) coverArtPath else null,
+      artworkUri = if (!isVideoMode) effectiveArtworkUri else null,
+      isAudio = isAudioOnlyItem,
       title = currentItem?.title,
       artist = currentItem?.artist,
     )
@@ -510,8 +528,8 @@ private fun MiniPlayerContent(
         restBounds[1] = bounds.right
         restBounds[2] = coordinates.findRootCoordinates().size.width.toFloat()
       }
-      .absoluteOffset { IntOffset(dismissOffset.roundToInt(), 0) }
       .graphicsLayer {
+        translationX = dismissOffset
         val width = size.width.takeIf { it > 0f } ?: 1f
         rotationZ = (dismissOffset / width * DISMISS_TILT_DEGREES)
           .coerceIn(-DISMISS_MAX_TILT_DEGREES, DISMISS_MAX_TILT_DEGREES)
@@ -589,7 +607,7 @@ private fun MiniPlayerContent(
       ),
     shape = miniPlayerShape,
     style = LiquidGlassStyle.MiniPlayer,
-    glassColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.30f),
+    glassColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.34f),
     fallbackColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
     connectionProgress = NavigationBarState.dockProgress,
   ) {
@@ -645,16 +663,11 @@ private fun MiniPlayerContent(
           modifier = Modifier.weight(1f).then(tvOpenPlayer),
           verticalArrangement = Arrangement.Center,
         ) {
-          key(currentItem?.stableId ?: currentItem?.originalUri) {
-            Text(
-              text = title,
-              style = MaterialTheme.typography.bodyMediumEmphasized,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = if (reduceMotion) Modifier else Modifier.basicMarquee(),
-            )
-          }
+          MiniTrackTitleText(
+            trackKey = currentItem?.stableId ?: currentItem?.originalUri ?: title,
+            title = title,
+            reduceMotion = reduceMotion,
+          )
           Text(
             text = stringResource(if (isPlaying) R.string.notification_playing else R.string.downloads_paused),
             style = MaterialTheme.typography.labelSmall,
@@ -668,7 +681,10 @@ private fun MiniPlayerContent(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-          IconButton(
+          val videoPlayLabel = stringResource(if (isPlaying) R.string.audiobook_pause else R.string.ui_play)
+          AppTooltipIconButton(
+            tooltipTitle = videoPlayLabel,
+            tooltipDescription = if (isPlaying) "Pause mini player" else "Resume playback",
             onClick = {
               actionHaptics.selection(true)
              context.startService(
@@ -681,20 +697,23 @@ private fun MiniPlayerContent(
           ) {
             AnimatedIcon(
               imageVector = if (isPlaying) Icons.RoundedFilled.Pause else Icons.RoundedFilled.PlayArrow,
-              contentDescription = stringResource(if (isPlaying) R.string.audiobook_pause else R.string.ui_play),
+              contentDescription = videoPlayLabel,
               tint = MaterialTheme.colorScheme.onSurface,
               modifier = Modifier.size(26.dp),
               reduceMotion = reduceMotion,
             )
           }
 
-          IconButton(
+          val closeLabel = stringResource(R.string.ui_close)
+          AppTooltipIconButton(
+            tooltipTitle = closeLabel,
+            tooltipDescription = "Dismiss mini player and stop background playback",
             onClick = { tossAway(towardCloseButton, velocity = 0f, anticipate = true) },
             modifier = Modifier.size(48.dp),
           ) {
             Icon(
               imageVector = Icons.RoundedFilled.Close,
-              contentDescription = stringResource(R.string.ui_close),
+              contentDescription = closeLabel,
               tint = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.size(18.dp),
             )
@@ -702,174 +721,263 @@ private fun MiniPlayerContent(
         }
       }
     } else {
-      // Audio Mini Player View
+      // Option C: Compact Audio Mini Player Bar (~50dp) with Progress-Ring Play Button
+      val ringTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+      val ringFillBg = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)
       Row(
         modifier = Modifier
           .fillMaxWidth()
-          .drawBehind {
-            val progressFraction = progressFraction()
-            if (progressFraction > 0f) {
-              val playedWidth = size.width * progressFraction
-              drawRect(
-                color = progressColor.copy(alpha = 0.22f),
-                size = Size(
-                  width = playedWidth,
-                  height = size.height,
-                ),
-              )
-              // Blur and vibrancy wash out a flat fill, so mark the played boundary explicitly.
-              val edgeWidth = 2.dp.toPx().coerceAtMost(playedWidth)
-              drawRect(
-                color = progressColor.copy(alpha = 0.85f),
-                topLeft = Offset(x = playedWidth - edgeWidth, y = 0f),
-                size = Size(
-                  width = edgeWidth,
-                  height = size.height,
-                ),
-              )
-            }
-          }
-          .padding(horizontal = 12.dp, vertical = 8.dp),
+          .heightIn(min = 66.dp)
+          .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        // Music Cover Art
+        // Music Cover Art (44dp)
         Box(
           modifier = Modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .size(44.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant),
           contentAlignment = Alignment.Center,
         ) {
           val artworkImageBitmap = remember(coverArt) { coverArt?.asImageBitmap() }
           val animatedDrawable = rememberMotionArtworkDrawable(artwork?.motionArtwork)
-          if (animatedDrawable != null) {
-            MotionArtworkImage(
-              drawable = animatedDrawable,
-              isPlaying = isPlaying,
-              modifier = Modifier.fillMaxSize(),
-            )
-          } else if (artworkImageBitmap != null) {
-            Image(
-              bitmap = artworkImageBitmap,
-              contentDescription = null,
-              contentScale = ContentScale.Crop,
-              modifier = Modifier.fillMaxSize(),
-            )
-          } else {
-            Icon(
-              imageVector = Icons.RoundedFilled.Audiotrack,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(24.dp),
-            )
+          Crossfade(
+            targetState = Triple(currentItem?.stableId ?: currentItem?.originalUri ?: "", animatedDrawable != null, artworkImageBitmap),
+            animationSpec = tween(if (reduceMotion) 0 else 280),
+            label = "miniAudioArtworkCrossfade",
+          ) { (_, hasMotion, imgBitmap) ->
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+              if (hasMotion && animatedDrawable != null) {
+                MotionArtworkImage(
+                  drawable = animatedDrawable,
+                  isPlaying = isPlaying,
+                  modifier = Modifier.fillMaxSize(),
+                )
+              } else if (imgBitmap != null) {
+                Image(
+                  bitmap = imgBitmap,
+                  contentDescription = null,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier.fillMaxSize(),
+                )
+              } else {
+                Icon(
+                  imageVector = if (isAudioOnlyItem) Icons.RoundedFilled.Audiotrack else Icons.RoundedFilled.Videocam,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+            }
           }
         }
 
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(10.dp))
 
-        // Title & Track Status
+        // Title & Artist/Status
         Column(
           modifier = Modifier.weight(1f).then(tvOpenPlayer),
           verticalArrangement = Arrangement.Center,
         ) {
-          key(currentItem?.stableId ?: currentItem?.originalUri ?: audiobook?.book?.id) {
-            Text(
-              text = title,
-              style = MaterialTheme.typography.bodyMediumEmphasized,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = if (reduceMotion) Modifier else Modifier.basicMarquee(),
-            )
-          }
-          val statusText = when {
-            audiobook != null -> {
-              val author = audiobook.book.author.takeIf { it.isNotBlank() }
-              val durText = DateUtils.formatElapsedTime(audiobook.durationMs / 1000)
-              val posText = DateUtils.formatElapsedTime(totalPosSec().toLong())
-              val timeInfo = "$posText / $durText"
-              if (author != null) "$author • $timeInfo" else timeInfo
-            }
-            else -> stringResource(if (isPlaying) R.string.notification_playing else R.string.downloads_paused)
-          }
+          MiniTrackTitleText(
+            trackKey = currentItem?.stableId ?: currentItem?.originalUri ?: audiobook?.book?.id ?: title,
+            title = title,
+            reduceMotion = reduceMotion,
+          )
+          val artistName = currentItem?.artist?.takeIf { it.isNotBlank() }
+          val stateLabel = stringResource(if (isPlaying) R.string.notification_playing else R.string.downloads_paused)
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
           ) {
+            if (!isAudioOnlyItem) {
+              Icon(
+                imageVector = Icons.RoundedFilled.Videocam,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(13.dp),
+              )
+            }
             if (isLoopASet || isLoopBSet) {
               val loopDescription = stringResource(R.string.btn_label_ab_loop)
               AbLoopIcon(
-                modifier = Modifier.size(20.dp).semantics { contentDescription = loopDescription },
+                modifier = Modifier.size(18.dp).semantics { contentDescription = loopDescription },
                 tint = MaterialTheme.colorScheme.primary,
                 isASet = isLoopASet,
                 isBSet = isLoopBSet,
               )
             }
-            Text(
-              text = statusText,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
+            MiniPlayerStatusText(
+              audiobookAuthor = audiobook?.book?.author?.takeIf { it.isNotBlank() },
+              audiobookDurationMs = audiobook?.durationMs,
+              isAudioOnlyItem = isAudioOnlyItem,
+              artistName = artistName,
+              stateLabel = stateLabel,
+              totalPosSec = { totalPosSec() },
               modifier = Modifier.weight(1f),
             )
           }
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
 
-        // Play / Pause Action Button
-        IconButton(
-          onClick = {
-            actionHaptics.selection(true)
-             context.startService(
-              Intent(context, MediaPlaybackService::class.java).setAction(
-                MediaPlaybackService.ACTION_NOTIFICATION_PLAY_PAUSE,
-              ),
-            )
-          },
-          modifier = Modifier.size(48.dp),
-        ) {
-          AnimatedIcon(
-            imageVector = if (isPlaying) Icons.RoundedFilled.Pause else Icons.RoundedFilled.PlayArrow,
-            contentDescription = stringResource(if (isPlaying) R.string.audiobook_pause else R.string.ui_play),
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(26.dp),
-            reduceMotion = reduceMotion,
+        // Compact Controls: Play/Pause with Circular Progress Ring + Next + Close (plus stylish glass pill & Prev on tablet)
+        val isTablet = LocalConfiguration.current.screenWidthDp >= 600
+        val pillContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.42f)
+        val pillBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+        val sendTransportAction: (String) -> Unit = { action ->
+          context.startService(
+            Intent(context, MediaPlaybackService::class.java).setAction(action),
           )
         }
-
-        // Next Track Action Button
-        IconButton(
-          onClick = {
-            actionHaptics.tick()
-             context.startService(
-              Intent(context, MediaPlaybackService::class.java).setAction(
-                MediaPlaybackService.ACTION_NOTIFICATION_NEXT,
-              ),
+        val playPauseButton: @Composable () -> Unit = {
+          val audioPlayLabel = stringResource(if (isPlaying) R.string.audiobook_pause else R.string.ui_play)
+          val buttonSize = if (isTablet) 48.dp else 46.dp
+          val ringSize = if (isTablet) 44.dp else 42.dp
+          val centerBg =
+            if (isTablet) progressColor.copy(alpha = if (isPlaying) 0.20f else 0.12f)
+            else ringFillBg
+          AppTooltipIconButton(
+            tooltipTitle = audioPlayLabel,
+            tooltipDescription = if (isPlaying) "Pause audio playback" else "Resume audio playback",
+            onClick = {
+              actionHaptics.selection(true)
+              sendTransportAction(MediaPlaybackService.ACTION_NOTIFICATION_PLAY_PAUSE)
+            },
+            modifier = Modifier.size(buttonSize),
+          ) {
+            Box(
+              modifier = Modifier
+                .size(ringSize)
+                .clip(CircleShape)
+                .background(centerBg)
+                .drawBehind {
+                  val strokePx = (if (isTablet) 2.8.dp else 2.6.dp).toPx()
+                  val inset = strokePx / 2f
+                  val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                  drawArc(
+                    color = ringTrackColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = strokePx),
+                  )
+                  val fraction = progressFraction()
+                  if (fraction > 0f) {
+                    drawArc(
+                      color = progressColor,
+                      startAngle = -90f,
+                      sweepAngle = 360f * fraction,
+                      useCenter = false,
+                      topLeft = Offset(inset, inset),
+                      size = arcSize,
+                      style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                    )
+                  }
+                },
+              contentAlignment = Alignment.Center,
+            ) {
+              AnimatedIcon(
+                imageVector = if (isPlaying) Icons.RoundedFilled.Pause else Icons.RoundedFilled.PlayArrow,
+                contentDescription = audioPlayLabel,
+                tint = progressColor,
+                modifier = Modifier.size(if (isTablet) 24.dp else 23.dp),
+                reduceMotion = reduceMotion,
+              )
+            }
+          }
+        }
+        val nextButton: @Composable () -> Unit = {
+          val nextLabel = stringResource(R.string.pref_gesture_media_next)
+          AppTooltipIconButton(
+            tooltipTitle = nextLabel,
+            tooltipDescription = "Skip to next item in queue",
+            onClick = {
+              actionHaptics.tick()
+              sendTransportAction(MediaPlaybackService.ACTION_NOTIFICATION_NEXT)
+            },
+            modifier = Modifier.size(42.dp),
+          ) {
+            Icon(
+              imageVector = Icons.RoundedFilled.SkipNext,
+              contentDescription = nextLabel,
+              tint = MaterialTheme.colorScheme.onSurface,
+              modifier = Modifier.size(if (isTablet) 25.dp else 24.dp),
             )
-          },
-          modifier = Modifier.size(48.dp),
-        ) {
-          Icon(
-            imageVector = Icons.RoundedFilled.SkipNext,
-            contentDescription = stringResource(R.string.pref_gesture_media_next),
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(24.dp),
-          )
+          }
+        }
+        val closeButton: @Composable () -> Unit = {
+          val audioCloseLabel = stringResource(R.string.ui_close)
+          AppTooltipIconButton(
+            tooltipTitle = audioCloseLabel,
+            tooltipDescription = "Dismiss mini player and stop playback",
+            onClick = { tossAway(towardCloseButton, velocity = 0f, anticipate = true) },
+            modifier =
+              Modifier
+                .size(if (isTablet) 38.dp else 36.dp)
+                .then(
+                  if (isTablet) {
+                    Modifier
+                      .clip(CircleShape)
+                      .background(pillContainerColor)
+                      .border(1.dp, pillBorderColor, CircleShape)
+                  } else {
+                    Modifier
+                  },
+                ),
+          ) {
+            Icon(
+              imageVector = Icons.RoundedFilled.Close,
+              contentDescription = audioCloseLabel,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(20.dp),
+            )
+          }
         }
 
-        // Close Action Button
-        IconButton(
-          onClick = { tossAway(towardCloseButton, velocity = 0f, anticipate = true) },
-          modifier = Modifier.size(48.dp),
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(if (isTablet) 8.dp else 6.dp),
         ) {
-          Icon(
-            imageVector = Icons.RoundedFilled.Close,
-            contentDescription = stringResource(R.string.ui_close),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
+          if (isTablet) {
+            Row(
+              modifier =
+                Modifier
+                  .clip(CircleShape)
+                  .background(pillContainerColor)
+                  .border(1.dp, pillBorderColor, CircleShape)
+                  .padding(horizontal = 6.dp, vertical = 2.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              val prevLabel = stringResource(R.string.pref_gesture_media_previous)
+              AppTooltipIconButton(
+                tooltipTitle = prevLabel,
+                tooltipDescription = "Skip to previous item in queue",
+                onClick = {
+                  actionHaptics.tick()
+                  sendTransportAction(MediaPlaybackService.ACTION_NOTIFICATION_PREVIOUS)
+                },
+                modifier = Modifier.size(42.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.RoundedFilled.SkipPrevious,
+                  contentDescription = prevLabel,
+                  tint = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.size(25.dp),
+                )
+              }
+              playPauseButton()
+              nextButton()
+            }
+            closeButton()
+          } else {
+            playPauseButton()
+            nextButton()
+            closeButton()
+          }
         }
       }
     }
@@ -962,6 +1070,7 @@ private data class MiniPlayerArtwork(
 private fun rememberMiniPlayerArtwork(
   pathOrUri: String?,
   artworkUri: String?,
+  isAudio: Boolean = true,
   title: String? = null,
   artist: String? = null,
 ): MiniPlayerArtwork? {
@@ -969,15 +1078,17 @@ private fun rememberMiniPlayerArtwork(
   val repository = koinInject<app.video.player.domain.thumbnail.ThumbnailRepository>()
   val revision by repository.cacheRevision.collectAsState()
   val generator by koinInject<app.video.player.preferences.BrowserPreferences>().thumbnailGenerator.collectAsState()
-  var artwork by remember(pathOrUri, artworkUri, title, artist, generator, revision) { mutableStateOf<MiniPlayerArtwork?>(null) }
+  var artwork by remember(pathOrUri, artworkUri, isAudio, title, artist, generator, revision) {
+    mutableStateOf<MiniPlayerArtwork?>(null)
+  }
 
-  LaunchedEffect(pathOrUri, artworkUri, title, artist, generator, revision) {
+  LaunchedEffect(pathOrUri, artworkUri, isAudio, title, artist, generator, revision) {
     if (pathOrUri.isNullOrBlank() && artworkUri.isNullOrBlank()) {
       artwork = null
       return@LaunchedEffect
     }
     artwork = withContext(Dispatchers.IO) {
-      val replaceEmbedded = repository.browserPreferences.replaceEmbeddedWithOnlineMusicArtwork.get()
+      val replaceEmbedded = isAudio && repository.browserPreferences.replaceEmbeddedWithOnlineMusicArtwork.get()
       if (replaceEmbedded) {
         val cached = repository.onlineMusicArtworkRepository.getCachedArtworkBitmap(pathOrUri, title, artist, 480, 480)
         if (cached != null) {
@@ -996,7 +1107,7 @@ private fun rememberMiniPlayerArtwork(
         val repoArt = repository.getArtwork(
           source = pathOrUri,
           artworkUri = artworkUri,
-          isAudio = true,
+          isAudio = isAudio,
           widthPx = 480,
           heightPx = 480,
           title = title,
@@ -1036,20 +1147,31 @@ private fun rememberMiniPlayerArtwork(
 
       if (localEmbedded != null) return@withContext localEmbedded
 
-      val cached = repository.onlineMusicArtworkRepository.getCachedArtworkBitmap(pathOrUri, title, artist, 480, 480)
-      if (cached != null) {
-        return@withContext MiniPlayerArtwork(bitmap = cached)
+      if (isAudio) {
+        val cached = repository.onlineMusicArtworkRepository.getCachedArtworkBitmap(pathOrUri, title, artist, 480, 480)
+        if (cached != null) {
+          return@withContext MiniPlayerArtwork(bitmap = cached)
+        }
       }
       null
     }
   }
 
-  LaunchedEffect(pathOrUri, title, artist) {
+  LaunchedEffect(pathOrUri, artworkUri, isAudio, title, artist) {
     if (!pathOrUri.isNullOrBlank()) {
-      repository.thumbnailReadyKeys.collect {
+      repository.thumbnailReadyKeys.collect { readyKey ->
+        val matchesCurrent =
+          readyKey == pathOrUri ||
+            (!artworkUri.isNullOrBlank() && readyKey == artworkUri) ||
+            readyKey.contains(pathOrUri)
+        if (!matchesCurrent) return@collect
         val cached = withContext(Dispatchers.IO) {
-          repository.onlineMusicArtworkRepository.getCachedArtworkBitmap(pathOrUri, title, artist, 480, 480)
-            ?: repository.getArtwork(pathOrUri, artworkUri, isAudio = true, widthPx = 480, heightPx = 480, title = title, artist = artist)
+          val online = if (isAudio) {
+            repository.onlineMusicArtworkRepository.getCachedArtworkBitmap(pathOrUri, title, artist, 480, 480)
+          } else {
+            null
+          }
+          online ?: repository.getArtwork(pathOrUri, artworkUri, isAudio = isAudio, widthPx = 480, heightPx = 480, title = title, artist = artist)
         }
         if (cached != null) {
           artwork = MiniPlayerArtwork(bitmap = cached)
@@ -1059,4 +1181,73 @@ private fun rememberMiniPlayerArtwork(
   }
 
   return artwork
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun MiniTrackTitleText(
+  trackKey: Any,
+  title: String,
+  reduceMotion: Boolean,
+) {
+  AnimatedContent(
+    targetState = trackKey to title,
+    contentKey = { it.first },
+    transitionSpec = {
+      if (reduceMotion) {
+        EnterTransition.None togetherWith ExitTransition.None
+      } else {
+        (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+          slideInVertically(tween(240, easing = FastOutSlowInEasing)) { h -> (h * 0.35f).toInt() })
+          .togetherWith(
+            fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+              slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { h -> -(h * 0.35f).toInt() },
+          )
+      }
+    },
+    label = "miniTrackTitleTransition",
+  ) { (_, activeTitle) ->
+    Text(
+      text = activeTitle,
+      style = MaterialTheme.typography.bodyMediumEmphasized,
+      color = MaterialTheme.colorScheme.onSurface,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = if (reduceMotion) Modifier else Modifier.basicMarquee(),
+    )
+  }
+}
+
+@Composable
+private fun MiniPlayerStatusText(
+  audiobookAuthor: String?,
+  audiobookDurationMs: Long?,
+  isAudioOnlyItem: Boolean,
+  artistName: String?,
+  stateLabel: String,
+  totalPosSec: () -> Float,
+  modifier: Modifier = Modifier,
+) {
+  val statusText = when {
+    audiobookDurationMs != null -> {
+      val durText = DateUtils.formatElapsedTime(audiobookDurationMs / 1000)
+      val posText = DateUtils.formatElapsedTime(totalPosSec().toLong())
+      val timeInfo = "$posText / $durText"
+      if (audiobookAuthor != null) "$audiobookAuthor • $timeInfo" else timeInfo
+    }
+    !isAudioOnlyItem -> {
+      val prefix = artistName ?: stringResource(R.string.btn_label_background_playback)
+      "$prefix • $stateLabel"
+    }
+    artistName != null -> "$artistName • $stateLabel"
+    else -> stateLabel
+  }
+  Text(
+    text = statusText,
+    style = MaterialTheme.typography.labelSmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+    modifier = modifier,
+  )
 }

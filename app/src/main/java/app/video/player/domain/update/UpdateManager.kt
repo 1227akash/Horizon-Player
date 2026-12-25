@@ -38,7 +38,7 @@ private object RetryWithoutRangeSignal : IOException("Stored partial is not resu
 class UpdateManager(
   private val context: Context,
 ) {
-  private val client = OkHttpClient.Builder().withMeasureTelemetry().build()
+  private val client = app.video.player.network.SharedHttpClient.base
   private val json = Json {
     ignoreUnknownKeys = true
     coerceInputValues = true
@@ -472,9 +472,9 @@ class UpdateManager(
   }
 
   private companion object {
-    const val STABLE_RELEASE_URL = "https://api.github.com/repos/Krishna1998/Horizon-Player/releases/latest"
-    const val PREVIEW_RELEASE_URL = "https://api.github.com/repos/Krishna1998/Horizon-Player/releases"
-    const val EXPERIMENTAL_RELEASE_URL = "https://api.github.com/repos/Krishna1998/Horizon-Player/releases"
+    const val STABLE_RELEASE_URL = "https://api.github.com/repos/1227akash/Horizon-Player/releases/latest"
+    const val PREVIEW_RELEASE_URL = "https://api.github.com/repos/1227akash/Horizon-Player/releases"
+    const val EXPERIMENTAL_RELEASE_URL = "https://api.github.com/repos/1227akash/Horizon-Player/releases"
     const val LEGACY_IGNORED_VERSION_KEY = "ignored_version"
     const val PART_SUFFIX = ".part"
     const val LOCAL_HASH_LENGTH = 12

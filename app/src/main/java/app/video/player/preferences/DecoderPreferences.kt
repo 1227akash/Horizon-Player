@@ -9,7 +9,6 @@
 
 package app.video.player.preferences
 
-import app.video.player.domain.anime4k.Anime4KManager
 import app.video.player.preferences.preference.PreferenceStore
 import app.video.player.preferences.preference.getEnum
 import app.video.player.ui.player.Debanding
@@ -24,7 +23,7 @@ class DecoderPreferences(
   val useVulkan = preferenceStore.getBoolean("use_vulkan", false)
   val hdrScreenOutput = preferenceStore.getBoolean("hdr_screen_output", false)
   val hdrScreenMode = preferenceStore.getEnum("hdr_screen_mode", HdrScreenMode.OFF)
-  val lastHdrMode = preferenceStore.getEnum("hdr_last_selected_mode", HdrScreenMode.BT_2020)
+  val lastHdrMode = preferenceStore.getEnum("hdr_last_selected_mode", HdrScreenMode.LINEAR)
 
   /** Boost SDR content into the HDR range when using the Linear HDR pipeline. */
   val boostSdrToHdr = preferenceStore.getBoolean("boost_sdr_to_hdr", true)
@@ -52,16 +51,8 @@ class DecoderPreferences(
       deserializer = { stored -> CustomFilterPreset.decodeAll(stored) },
     )
 
-  // Anime4K Preferences
-  val enableAnime4K = preferenceStore.getBoolean("enable_anime4k", false)
-  val anime4kMode = preferenceStore.getString("anime4k_mode", "OFF")
-  val anime4kQuality = preferenceStore.getEnum("anime4k_quality", Anime4KManager.DEFAULT_QUALITY)
-  val anime4kIn4k = preferenceStore.getBoolean("anime4k_in_4k", false)
-  val anime4kDarken = preferenceStore.getBoolean("anime4k_darken", false)
-  val anime4kThin = preferenceStore.getBoolean("anime4k_thin", false)
-  val anime4kDeblur = preferenceStore.getBoolean("anime4k_deblur", false)
-
-  // Battery Saver Mode
-  val batterySaver = preferenceStore.getBoolean("battery_saver_mode", true)
+  // Battery Saver & Always-Cool Thermal Mode
+  val batterySaver = preferenceStore.getBoolean("battery_saver_mode", false)
   val autoBatterySaver = preferenceStore.getBoolean("auto_battery_saver_on_low_battery", true)
+  val alwaysCoolThermalMode = preferenceStore.getBoolean("always_cool_thermal_mode", false)
 }

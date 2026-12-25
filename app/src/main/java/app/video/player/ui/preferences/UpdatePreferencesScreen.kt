@@ -63,6 +63,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import app.video.player.ui.preferences.settingsSearchTarget
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,13 +100,12 @@ object UpdatePreferencesScreen : Screen {
     val backstack = LocalBackStack.current
     val updateViewModel = LocalUpdateViewModel.current
 
-    val isAutoUpdate = updateViewModel?.isAutoUpdateEnabled?.collectAsState()?.value ?: false
+    val isAutoUpdate = updateViewModel?.isAutoUpdateEnabled?.collectAsState()?.value ?: true
     val isAutoInstall = updateViewModel?.isAutoInstallEnabled?.collectAsState()?.value ?: false
     val updateChannel = updateViewModel?.updateChannel?.collectAsState()?.value ?: AppUpdateChannel.STABLE
     val updateState = updateViewModel?.uiState?.collectAsState()?.value ?: UpdateUiState()
 
-    Scaffold(
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         SettingsTopAppBar(
           title = stringResource(R.string.pref_section_updates),

@@ -62,6 +62,9 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.TooltipAnchorPosition
+import app.video.player.ui.components.AppTooltipFilledTonalIconButton
+import app.video.player.ui.components.AppTooltipIconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import app.video.player.presentation.components.AppTextField as OutlinedTextField
@@ -267,11 +270,10 @@ object CustomButtonScreen : Screen {
         buttonSlots.add(toIdx.coerceIn(0, buttonSlots.size), moved)
       }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         TopAppBar(
+          colors = settingsTopBarColors(),
           title = {
             Column {
               Text(
@@ -295,7 +297,12 @@ object CustomButtonScreen : Screen {
             }
           },
           navigationIcon = {
-            IconButton(onClick = { backstack.popSafely() }) {
+            AppTooltipIconButton(
+              tooltipTitle = stringResource(R.string.back),
+              tooltipDescription = "Return to previous settings page",
+              onClick = { backstack.popSafely() },
+              anchorPosition = TooltipAnchorPosition.Below,
+            ) {
               Icon(
                 Icons.RoundedFilled.ArrowBack,
                 contentDescription =
@@ -306,10 +313,6 @@ object CustomButtonScreen : Screen {
               )
             }
           },
-          colors =
-            TopAppBarDefaults.topAppBarColors(
-              containerColor = MaterialTheme.colorScheme.surface,
-            ),
         )
       },
     ) { padding ->
@@ -655,7 +658,9 @@ fun ButtonSlotCard(
 
         // Delete (only if a saved button exists)
         if (isPopulated) {
-          FilledTonalIconButton(
+          AppTooltipFilledTonalIconButton(
+            tooltipTitle = stringResource(R.string.delete),
+            tooltipDescription = "Delete custom button",
             onClick = onDelete,
             modifier = Modifier.size(36.dp),
             colors =
@@ -801,13 +806,21 @@ fun ButtonSlotCard(
               )
             },
             navigationIcon = {
-              IconButton(onClick = { dismissAndSave() }) {
+              AppTooltipIconButton(
+                tooltipTitle = "Back",
+                tooltipDescription = "Save draft and return",
+                onClick = { dismissAndSave() },
+                anchorPosition = TooltipAnchorPosition.Below,
+              ) {
                 Icon(Icons.RoundedFilled.ArrowBack, "Back")
               }
             },
             actions = {
-              IconButton(
+              AppTooltipIconButton(
+                tooltipTitle = stringResource(R.string.ui_help),
+                tooltipDescription = "Open MPV command & script guide",
                 onClick = { dialogBackstack.add(MpvHelpScreen()) },
+                anchorPosition = TooltipAnchorPosition.Below,
                 modifier = Modifier.padding(end = 4.dp).size(40.dp),
                 colors =
                   IconButtonDefaults.iconButtonColors(
@@ -822,7 +835,12 @@ fun ButtonSlotCard(
                     ),
                 )
               }
-              IconButton(onClick = { dismissAndSave() }) {
+              AppTooltipIconButton(
+                tooltipTitle = stringResource(R.string.ui_done),
+                tooltipDescription = "Save draft and close editor",
+                onClick = { dismissAndSave() },
+                anchorPosition = TooltipAnchorPosition.Below,
+              ) {
                 Icon(
                   imageVector = Icons.RoundedFilled.Check,
                   contentDescription =
@@ -1163,11 +1181,10 @@ fun ImportSelectionScreen(
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  Scaffold(
-    
-      containerColor = wallpaperAwareBackgroundColor(),
-      topBar = {
+  SettingsScaffold(
+    topBar = {
       TopAppBar(
+        colors = settingsTopBarColors(),
         title = {
           Column {
             Text(
@@ -1190,7 +1207,12 @@ fun ImportSelectionScreen(
           }
         },
         navigationIcon = {
-          IconButton(onClick = onDismiss) {
+          AppTooltipIconButton(
+            tooltipTitle = stringResource(R.string.generic_cancel),
+            tooltipDescription = "Cancel import",
+            onClick = onDismiss,
+            anchorPosition = TooltipAnchorPosition.Below,
+          ) {
             Icon(
               Icons.RoundedFilled.ArrowBack,
               contentDescription =
@@ -1202,9 +1224,12 @@ fun ImportSelectionScreen(
           }
         },
         actions = {
-          IconButton(
+          AppTooltipIconButton(
+            tooltipTitle = stringResource(R.string.ui_import),
+            tooltipDescription = "Import selected custom buttons",
             onClick = onConfirm,
             enabled = selectedSlots.isNotEmpty(),
+            anchorPosition = TooltipAnchorPosition.Below,
             modifier =
               Modifier
                 .padding(horizontal = 4.dp)
@@ -1214,7 +1239,6 @@ fun ImportSelectionScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
               ),
-            shape = RoundedCornerShape(8.dp),
           ) {
             Icon(
               Icons.RoundedFilled.FileDownload,
@@ -1225,10 +1249,6 @@ fun ImportSelectionScreen(
             )
           }
         },
-        colors =
-          TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-          ),
       )
     },
   ) { padding ->

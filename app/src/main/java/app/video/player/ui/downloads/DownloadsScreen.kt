@@ -9,6 +9,10 @@
 
 package app.video.player.ui.downloads
 
+import androidx.compose.material3.TooltipAnchorPosition
+import app.video.player.ui.components.AppTooltipFilledTonalIconButton
+import app.video.player.ui.components.AppTooltipIconButton
+
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -17,8 +21,10 @@ import android.os.Build
 import app.video.player.ui.components.AppToast as Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +43,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -63,6 +70,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
@@ -177,7 +186,12 @@ object DownloadsScreen : Screen {
             )
           },
           navigationIcon = {
-            IconButton(onClick = { backStack.popSafely() }) {
+            AppTooltipIconButton(
+              tooltipTitle = stringResource(R.string.back),
+              tooltipDescription = "Close Downloads manager",
+              anchorPosition = TooltipAnchorPosition.Below,
+              onClick = { backStack.popSafely() },
+            ) {
               Icon(Icons.RoundedFilled.ArrowBack, contentDescription = stringResource(R.string.back))
             }
           },
@@ -202,7 +216,11 @@ object DownloadsScreen : Screen {
             leadingIcon = { Icon(Icons.RoundedFilled.Search, contentDescription = null) },
             trailingIcon = {
               if (query.isNotEmpty()) {
-                IconButton(onClick = { query = "" }) {
+                AppTooltipIconButton(
+                  tooltipTitle = stringResource(R.string.search_clear_query),
+                  tooltipDescription = "Clear downloads filter",
+                  onClick = { query = "" },
+                ) {
                   Icon(Icons.RoundedFilled.Close, contentDescription = stringResource(R.string.search_clear_query))
                 }
               }
@@ -381,7 +399,7 @@ private enum class DownloadFilter(val label: Int) {
     ALL -> true
     ACTIVE -> download.isActive
     COMPLETED -> download.isCompleted
-    ATTENTION -> download.status == AppDownloadStatus.FAILED || download.status == AppDownloadStatus.CANCELLED
+    ATTENTION -> download.status == AppDownloadStatus.FAILED || download.status == AppDownloadStatus.CANCELLED || download.status == AppDownloadStatus.PAUSED
   }
 
   fun matches(job: YtdlpDownloadEngine.Job): Boolean = when (this) {
@@ -409,26 +427,60 @@ private fun DownloadOverview(
       ) {
         filters.forEachIndexed { column, category ->
           val isSelected = category == filter
+          val accent =
+            when (category) {
+              DownloadFilter.ACTIVE -> MaterialTheme.colorScheme.secondary
+              DownloadFilter.COMPLETED -> MaterialTheme.colorScheme.primary
+              DownloadFilter.ATTENTION -> MaterialTheme.colorScheme.error
+              DownloadFilter.ALL -> MaterialTheme.colorScheme.tertiary
+            }
+          val tileShape = rememberConnectedShape(row * 2 + column, 4, ConnectedLayout.Grid, columns = 2)
           Surface(
             onClick = { onSelect(category) },
             modifier = Modifier.weight(1f).fillMaxHeight().semantics {
               selected = isSelected
               role = Role.RadioButton
             },
-            shape = rememberConnectedShape(row * 2 + column, 4, ConnectedLayout.Grid, columns = 2),
-            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-            contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+            shape = tileShape,
+            color =
+              if (isSelected) {
+                accent.copy(alpha = 0.22f)
+              } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f)
+              },
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border =
+              BorderStroke(
+                width = if (isSelected) 1.dp else 0.75.dp,
+                color = if (isSelected) accent.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+              ),
           ) {
-            Column(
-              modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-              verticalArrangement = Arrangement.spacedBy(4.dp),
+            Box(
+              modifier =
+                Modifier.background(
+                  if (isSelected) {
+                    Brush.radialGradient(listOf(accent.copy(alpha = 0.22f), Color.Transparent))
+                  } else {
+                    Brush.radialGradient(listOf(Color.Transparent, Color.Transparent))
+                  },
+                ),
             ) {
-              Text(
-                text = counts.getValue(category).toString(),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-              )
-              Text(text = stringResource(category.label), style = MaterialTheme.typography.labelLarge)
+              Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Text(
+                  text = counts.getValue(category).toString(),
+                  style = MaterialTheme.typography.headlineSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = if (isSelected) accent else MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = stringResource(category.label),
+                  style = MaterialTheme.typography.labelLarge,
+                  color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
             }
           }
         }
@@ -465,9 +517,11 @@ private fun DownloadLocationCard(
   onPick: () -> Unit,
   onReset: () -> Unit,
 ) {
+  val locShape = RoundedCornerShape(AppConnectedShapeTokens.outerCorner)
   Card(
-    shape = RoundedCornerShape(AppConnectedShapeTokens.outerCorner),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    shape = locShape,
+    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f)),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -497,7 +551,11 @@ private fun DownloadLocationCard(
         )
       }
       if (isCustom) {
-        IconButton(onClick = onReset) {
+        AppTooltipIconButton(
+          tooltipTitle = stringResource(R.string.downloads_location_reset),
+          tooltipDescription = "Reset download folder to default",
+          onClick = onReset,
+        ) {
           Icon(
             Icons.RoundedFilled.Close,
             contentDescription = stringResource(R.string.downloads_location_reset),
@@ -505,7 +563,11 @@ private fun DownloadLocationCard(
           )
         }
       }
-      IconButton(onClick = onPick) {
+      AppTooltipIconButton(
+        tooltipTitle = stringResource(R.string.downloads_location),
+        tooltipDescription = "Choose download save folder",
+        onClick = onPick,
+      ) {
         Icon(
           Icons.RoundedFilled.Edit,
           contentDescription = stringResource(R.string.downloads_location),
@@ -574,11 +636,17 @@ private fun DownloadMediaRow(
   indeterminate: Boolean = false,
   actions: @Composable RowScope.() -> Unit,
 ) {
+  val borderColor =
+    when {
+      isError -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+      progress != null || indeterminate -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+      else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+    }
   Card(
-    modifier = Modifier.fillMaxWidth(),
+    modifier = Modifier.fillMaxWidth().border(0.75.dp, borderColor, shape),
     shape = shape,
     colors = CardDefaults.cardColors(
-      containerColor = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+      containerColor = if (isError) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f),
       contentColor = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
     ),
   ) {
@@ -612,11 +680,11 @@ private fun DownloadMediaRow(
         }
       }
       if (indeterminate) {
-        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(6.dp))
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape))
       } else if (progress != null) {
         LinearProgressIndicator(
           progress = { progress.coerceIn(0f, 1f) },
-          modifier = Modifier.fillMaxWidth().height(6.dp),
+          modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
         )
       }
       Row(
@@ -648,12 +716,21 @@ private fun ActiveDownloadRow(
     indeterminate = status == AppDownloadStatus.QUEUED ||
       status == AppDownloadStatus.RUNNING && download.entity.totalBytes <= 0,
   ) {
-    if (status == AppDownloadStatus.FAILED || status == AppDownloadStatus.CANCELLED) {
-      FilledTonalIconButton(onClick = onRetry) {
+    if (status == AppDownloadStatus.FAILED || status == AppDownloadStatus.CANCELLED || status == AppDownloadStatus.PAUSED) {
+      AppTooltipFilledTonalIconButton(
+        tooltipTitle = stringResource(R.string.downloads_retry),
+        tooltipDescription = "Resume or retry download",
+        onClick = onRetry,
+      ) {
         Icon(Icons.RoundedFilled.Refresh, contentDescription = stringResource(R.string.downloads_retry))
       }
     }
-    IconButton(onClick = onCancel) {
+    val cancelRemoveTitle = stringResource(if (download.isActive) R.string.downloads_cancel else R.string.downloads_remove_entry)
+    AppTooltipIconButton(
+      tooltipTitle = cancelRemoveTitle,
+      tooltipDescription = if (download.isActive) "Stop download" else "Remove from list",
+      onClick = onCancel,
+    ) {
       Icon(
         Icons.RoundedFilled.Close,
         contentDescription = stringResource(if (download.isActive) R.string.downloads_cancel else R.string.downloads_remove_entry),
@@ -682,15 +759,27 @@ private fun YtdlpJobRow(
   ) {
     when (job.state) {
       YtdlpDownloadEngine.JobState.FAILED, YtdlpDownloadEngine.JobState.CANCELLED -> {
-        FilledTonalIconButton(onClick = onRetry) {
+        AppTooltipFilledTonalIconButton(
+          tooltipTitle = stringResource(R.string.downloads_retry),
+          tooltipDescription = "Retry video download",
+          onClick = onRetry,
+        ) {
           Icon(Icons.RoundedFilled.Refresh, contentDescription = stringResource(R.string.downloads_retry))
         }
-        IconButton(onClick = onRemove) {
+        AppTooltipIconButton(
+          tooltipTitle = stringResource(R.string.downloads_remove_entry),
+          tooltipDescription = "Remove failed download entry",
+          onClick = onRemove,
+        ) {
           Icon(Icons.RoundedFilled.Close, contentDescription = stringResource(R.string.downloads_remove_entry))
         }
       }
       else -> {
-        IconButton(onClick = onCancel) {
+        AppTooltipIconButton(
+          tooltipTitle = stringResource(R.string.downloads_cancel),
+          tooltipDescription = "Cancel active download",
+          onClick = onCancel,
+        ) {
           Icon(Icons.RoundedFilled.Close, contentDescription = stringResource(R.string.downloads_cancel))
         }
       }
@@ -716,14 +805,23 @@ private fun CompletedRow(
     posterUrl = posterUrl,
     mediaPath = mediaPath,
   ) {
-    FilledTonalIconButton(onClick = onPlay, enabled = playable) {
+    AppTooltipFilledTonalIconButton(
+      tooltipTitle = stringResource(R.string.downloads_play),
+      tooltipDescription = "Open downloaded file",
+      onClick = onPlay,
+      enabled = playable,
+    ) {
       Icon(
         Icons.RoundedFilled.PlayArrow,
         contentDescription = stringResource(R.string.downloads_play),
         tint = if (playable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
       )
     }
-    IconButton(onClick = onDelete) {
+    AppTooltipIconButton(
+      tooltipTitle = stringResource(R.string.downloads_delete_file),
+      tooltipDescription = "Delete downloaded file from storage",
+      onClick = onDelete,
+    ) {
       Icon(Icons.RoundedFilled.Delete, contentDescription = stringResource(R.string.downloads_delete_file))
     }
   }
@@ -741,6 +839,7 @@ private fun downloadStatusLine(
       stringResource(R.string.downloads_failed) +
         entity.failureReason?.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
     AppDownloadStatus.CANCELLED -> stringResource(R.string.downloads_cancelled)
+    AppDownloadStatus.PAUSED -> "Paused (${entity.progress.coerceIn(0, 100)}%)"
     AppDownloadStatus.SUCCESS -> stringResource(R.string.downloads_downloaded)
     AppDownloadStatus.RUNNING ->
       buildString {

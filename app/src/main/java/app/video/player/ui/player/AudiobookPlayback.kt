@@ -46,7 +46,6 @@ internal object AudiobookPlayback {
 
   private val dao by lazy { GlobalContext.get().get<AudiobookDao>() }
   private val json by lazy { GlobalContext.get().get<Json>() }
-  private val absRepo by lazy { runCatching { GlobalContext.get().get<app.video.player.repository.AudiobookshelfRepository>() }.getOrNull() }
   private val started = AtomicBoolean(false)
   private val handler = CoroutineExceptionHandler { _, error ->
     Log.e("AudiobookPlayback", "Audiobook operation failed", error)
@@ -55,15 +54,6 @@ internal object AudiobookPlayback {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + handler)
   private data class SaveWork(val progress: AudiobookProgress? = null, val completion: CompletableDeferred<Unit>? = null)
   private val saves = Channel<SaveWork>(Channel.UNLIMITED)
-  private data class RemoteProgress(
-    val serverId: Long,
-    val itemId: String,
-    val positionMs: Long,
-    val durationMs: Long,
-    val finished: Boolean,
-  )
-  private val pendingRemoteProgress = linkedMapOf<Long, RemoteProgress>()
-  private val remoteSyncRequests = Channel<Unit>(Channel.CONFLATED)
   private val _book = MutableStateFlow<Audiobook?>(null)
   val book = _book.asStateFlow()
   private val _chapters = MutableStateFlow<List<AudiobookChapter>>(emptyList())
@@ -82,38 +72,6 @@ internal object AudiobookPlayback {
   fun ensureStarted() {
     if (!started.compareAndSet(false, true)) return
     scope.launch(Dispatchers.IO) {
-      for (ignored in remoteSyncRequests) {
-        while (true) {
-          val progress = synchronized(pendingRemoteProgress) {
-            pendingRemoteProgress.entries.firstOrNull()?.let { entry ->
-              entry.value.also { pendingRemoteProgress.remove(entry.key) }
-            }
-          } ?: break
-          try {
-            val repository = absRepo
-            if (repository == null) {
-              Log.w("AudiobookPlayback", "Audiobookshelf progress sync is unavailable")
-              continue
-            }
-            repository.syncProgress(
-              serverId = progress.serverId,
-              itemId = progress.itemId,
-              currentTimeSeconds = progress.positionMs / 1000.0,
-              durationSeconds = progress.durationMs / 1000.0,
-              isFinished = progress.finished,
-            ).onFailure { error ->
-              if (error is CancellationException) throw error
-              Log.w("AudiobookPlayback", "Could not synchronize remote audiobook progress; local progress is saved", error)
-            }
-          } catch (cancelled: CancellationException) {
-            throw cancelled
-          } catch (error: Exception) {
-            Log.w("AudiobookPlayback", "Remote audiobook progress sync failed; local progress is saved", error)
-          }
-        }
-      }
-    }
-    scope.launch(Dispatchers.IO) {
       val savedAt = mutableMapOf<Long, Long>()
       for (work in saves) {
         try {
@@ -122,26 +80,6 @@ internal object AudiobookPlayback {
               dao.saveProgress(progress.item.bookId, progress.item.trackId, progress.positionMs, progress.playedAt, progress.reachedEnd)
               savedAt[progress.item.bookId] = progress.capturedAtNanos
               _saveFailed.value = false
-
-              val currentBook = dao.getBook(progress.item.bookId)
-              val sourceKey = currentBook?.book?.sourceKey
-              if (currentBook != null && sourceKey?.startsWith("abs:") == true) {
-                val parts = sourceKey.split(":", limit = 3)
-                if (parts.size >= 3) {
-                  val serverId = parts[1].toLongOrNull()
-                  val itemId = parts[2]
-                  if (serverId != null) {
-                    val posMs = currentBook.positionInBook(progress.item.trackId, progress.positionMs)
-                    val durMs = currentBook.durationMs
-                    val lastTrack = currentBook.orderedTracks.lastOrNull()?.id == progress.item.trackId
-                    val isFinished = currentBook.book.finished || (lastTrack && durMs > 0 && posMs >= durMs - 5000)
-                    synchronized(pendingRemoteProgress) {
-                      pendingRemoteProgress[progress.item.bookId] = RemoteProgress(serverId, itemId, posMs, durMs, isFinished)
-                    }
-                    remoteSyncRequests.trySend(Unit)
-                  }
-                }
-              }
             }
           }
         } catch (cancelled: CancellationException) {
@@ -166,39 +104,61 @@ internal object AudiobookPlayback {
           }
       }
     }
-    scope.launch {
+    scope.launch(Dispatchers.Default) {
       var lastSaved: Triple<AudiobookPlaybackInfo, Long, Boolean>? = null
-      var ticks = 0
-      while (isActive) {
-        val progress = PlaybackSession.audiobookProgress()
-        if (progress != null && ++ticks % 4 == 0) {
-          val key = Triple(progress.item, progress.positionMs / 1000, progress.reachedEnd)
-          if (key != lastSaved) {
-            saves.trySend(SaveWork(progress))
-            lastSaved = key
+      combine(
+        PlaybackSession.state
+          .map { Triple(it.currentItem?.audiobook?.bookId, it.paused, it.phase) }
+          .distinctUntilChanged(),
+        _timer.map { it?.deadline != null }.distinctUntilChanged(),
+      ) { (bookId, paused, phase), hasDeadlineTimer ->
+        Triple(bookId, paused, phase) to hasDeadlineTimer
+      }.collectLatest { (sessionState, hasDeadlineTimer) ->
+        val (bookId, paused, phase) = sessionState
+        if (bookId == null) return@collectLatest
+        val activePlayback = !paused && phase in setOf(PlaybackPhase.READY, PlaybackPhase.BACKGROUND)
+        if (!activePlayback && !hasDeadlineTimer) {
+          PlaybackSession.audiobookProgress()?.let { progress ->
+            val key = Triple(progress.item, progress.positionMs / 1000, progress.reachedEnd)
+            if (key != lastSaved) {
+              saves.trySend(SaveWork(progress))
+              lastSaved = key
+            }
           }
+          return@collectLatest
         }
-        val timer = _timer.value
-        if (timer != null) {
-          val currentBook = PlaybackSession.state.value.currentItem?.audiobook?.bookId
-          if (currentBook != timer.bookId || PlaybackSession.state.value.phase in setOf(PlaybackPhase.STOPPING, PlaybackPhase.ERROR)) {
-            _timer.value = null
-          } else if (timer.deadline != null) {
-            val remaining = ((timer.deadline - SystemClock.elapsedRealtime() + 999) / 1000).coerceAtLeast(0).toInt()
-            if (remaining == 0) {
-              sleepStoppedTrack = progress?.item?.trackId
+        var ticks = 0
+        while (isActive) {
+          val progress = PlaybackSession.audiobookProgress()
+          if (progress != null && activePlayback && ticks++ % 2 == 0) {
+            val key = Triple(progress.item, progress.positionMs / 1000, progress.reachedEnd)
+            if (key != lastSaved) {
+              saves.trySend(SaveWork(progress))
+              lastSaved = key
+            }
+          }
+          val timer = _timer.value
+          if (timer != null) {
+            val currentBook = PlaybackSession.state.value.currentItem?.audiobook?.bookId
+            if (currentBook != timer.bookId || PlaybackSession.state.value.phase in setOf(PlaybackPhase.STOPPING, PlaybackPhase.ERROR)) {
+              _timer.value = null
+            } else if (timer.deadline != null) {
+              val remaining = ((timer.deadline - SystemClock.elapsedRealtime() + 999) / 1000).coerceAtLeast(0).toInt()
+              if (remaining == 0) {
+                sleepStoppedTrack = progress?.item?.trackId
+                _timer.value = null
+                PlaybackSession.setPropertyBoolean("pause", true)
+              } else if (remaining != timer.remainingSeconds) {
+                _timer.value = timer.copy(remainingSeconds = remaining)
+              }
+            } else if (progress != null && progress.item.trackId == timer.trackId && progress.positionMs >= (timer.chapterEndMs ?: Long.MAX_VALUE)) {
+              sleepStoppedTrack = progress.item.trackId
               _timer.value = null
               PlaybackSession.setPropertyBoolean("pause", true)
-            } else if (remaining != timer.remainingSeconds) {
-              _timer.value = timer.copy(remainingSeconds = remaining)
             }
-          } else if (progress != null && progress.item.trackId == timer.trackId && progress.positionMs >= (timer.chapterEndMs ?: Long.MAX_VALUE)) {
-            sleepStoppedTrack = progress.item.trackId
-            _timer.value = null
-            PlaybackSession.setPropertyBoolean("pause", true)
           }
+          delay(if (activePlayback) 500L else 1000L)
         }
-        delay(250)
       }
     }
   }

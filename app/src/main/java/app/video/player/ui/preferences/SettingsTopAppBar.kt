@@ -6,6 +6,7 @@ package app.video.player.ui.preferences
 
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -13,13 +14,16 @@ import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.video.player.R
+import app.video.player.ui.components.AppTooltipIconButton
 import app.video.player.ui.icons.Icon
 import app.video.player.ui.icons.Icons
 import app.video.player.ui.liquidglass.appGlassSurface
@@ -31,6 +35,15 @@ import app.video.player.ui.utils.LocalShowSettingsBackArrow
 @Composable
 internal fun settingsContentWindowInsets(): WindowInsets =
   if (LocalPlayerSettingsPanel.current) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun settingsTopBarColors() =
+  if (isAndroid17SettingsStyle() || LocalAppWallpaperActive.current) {
+    TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+  } else {
+    TopAppBarDefaults.topAppBarColors()
+  }
 
 /** Standard settings-screen top bar; the back arrow follows [LocalShowSettingsBackArrow]. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -46,15 +59,17 @@ internal fun SettingsTopAppBar(
   if (LocalPlayerSettingsPanel.current) return
   val glassActive = liquidGlassActive()
   val wallpaperActive = LocalAppWallpaperActive.current
+  val isAndroid17 = isAndroid17SettingsStyle()
+  val colorScheme = MaterialTheme.colorScheme
   TopAppBar(
-    modifier = if (glassActive) {
+    modifier = if (glassActive && !isAndroid17) {
       Modifier.appGlassSurface(
-        shape = RectangleShape,
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+        shape = RoundedCornerShape(0.dp),
+        containerColor = colorScheme.surface.copy(alpha = 0.82f),
         enabled = true,
       )
     } else Modifier,
-    colors = if (glassActive || wallpaperActive) {
+    colors = if (glassActive || wallpaperActive || isAndroid17) {
       TopAppBarDefaults.topAppBarColors(
         containerColor = Color.Transparent,
       )
@@ -63,18 +78,27 @@ internal fun SettingsTopAppBar(
       Text(
         modifier = titleModifier,
         text = title,
-        style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight.ExtraBold,
-        color = MaterialTheme.colorScheme.primary,
+        style = if (isAndroid17) {
+          colorScheme.let { MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 23.sp) }
+        } else {
+          MaterialTheme.typography.headlineSmall
+        },
+        fontWeight = if (isAndroid17) FontWeight.SemiBold else FontWeight.ExtraBold,
+        color = if (isAndroid17) colorScheme.onSurface else colorScheme.primary,
       )
     },
     navigationIcon = {
       if (onClose == null && LocalShowSettingsBackArrow.current) {
-        IconButton(onClick = onBack) {
+        AppTooltipIconButton(
+          tooltipTitle = stringResource(R.string.back),
+          tooltipDescription = "Go back to previous settings page",
+          onClick = onBack,
+          anchorPosition = TooltipAnchorPosition.Below,
+        ) {
           Icon(
             Icons.RoundedFilled.ArrowBack,
             contentDescription = stringResource(R.string.back),
-            tint = MaterialTheme.colorScheme.secondary,
+            tint = if (isAndroid17) colorScheme.onSurface else colorScheme.secondary,
           )
         }
       }
@@ -82,11 +106,16 @@ internal fun SettingsTopAppBar(
     actions = {
       actions()
       if (onClose != null) {
-        IconButton(onClick = onClose) {
+        AppTooltipIconButton(
+          tooltipTitle = stringResource(R.string.ui_close),
+          tooltipDescription = "Close settings panel",
+          onClick = onClose,
+          anchorPosition = TooltipAnchorPosition.Below,
+        ) {
           Icon(
             Icons.RoundedFilled.Close,
             contentDescription = stringResource(R.string.ui_close),
-            tint = MaterialTheme.colorScheme.secondary,
+            tint = if (isAndroid17) colorScheme.onSurface else colorScheme.secondary,
           )
         }
       }

@@ -4,6 +4,8 @@
 
 package app.video.player.ui.browser.music
 
+import app.video.player.ui.components.AppTooltipIconButton
+
 import android.net.Uri
 import android.text.format.DateUtils
 import androidx.compose.foundation.BorderStroke
@@ -72,6 +74,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.video.player.R
+import app.video.player.preferences.AudioPreferences
+import app.video.player.preferences.MusicPlayingIndicatorStyle
 import app.video.player.preferences.BrowserPreferences
 import app.video.player.preferences.VideoSwipeAction
 import app.video.player.preferences.preference.collectAsState
@@ -92,6 +96,8 @@ import app.video.player.ui.player.controls.components.tvFocusGroup
 import app.video.player.ui.tv.tvFocusMemory
 import app.video.player.ui.player.PlaybackSession
 import app.video.player.ui.player.controls.components.MiniAudioVisualizer
+import app.video.player.ui.player.controls.components.MusicPlayingArtworkIndicator
+import app.video.player.ui.player.controls.components.MusicPlayingStatusRow
 import app.video.player.domain.media.model.Video
 import app.video.player.domain.thumbnail.ThumbnailRepository
 import app.video.player.domain.thumbnail.getArtwork
@@ -127,7 +133,7 @@ fun SharedMusicTrackListItem(
   containerColor: Color? = null,
 ) {
   val selectionShape = rememberMediaSelectionShape(isSelected, false, selectionNeighbors)
-  val cardShape = if (!isSelected && shape != null) shape else selectionShape
+  val cardShape = if (!isSelected && shape != null) shape else RoundedCornerShape(18.dp)
   val preferences = koinInject<BrowserPreferences>()
   val leftAction by preferences.videoSwipeLeft.collectAsState()
   val rightAction by preferences.videoSwipeRight.collectAsState()
@@ -143,9 +149,13 @@ fun SharedMusicTrackListItem(
       .tvFocusHighlight(cardShape, focusedScale = 1.03f)
       .clip(cardShape)
       .then(
-        if (isPlaying && !isSelected) {
-          Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), cardShape)
-        } else Modifier
+        when {
+          isPlaying && !isSelected ->
+            Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.48f), cardShape)
+          !isSelected ->
+            Modifier.border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f), cardShape)
+          else -> Modifier
+        }
       )
       .tvContextMenu(onLongClick)
       .semantics { selected = isSelected }
@@ -155,8 +165,8 @@ fun SharedMusicTrackListItem(
       containerColor = animatedSelectionColor(
         selected = isSelected,
         unselectedColor =
-          if (isPlaying) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-          else containerColor ?: MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0f),
+          if (isPlaying) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+          else containerColor ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f),
       ),
       contentColor = MaterialTheme.colorScheme.onSurface,
     ),
@@ -207,21 +217,15 @@ fun SharedMusicTrackListItem(
         }
 
         if (isPlaying && !isSelected) {
+          val audioPreferences = koinInject<AudioPreferences>()
+          val indicatorStyle by audioPreferences.musicPlayingIndicatorStyle.collectAsState()
           val paused by PlaybackSession.propBoolean["pause"].collectAsState()
           val isPlaybackActive = paused != true
-          Box(
-            modifier = Modifier
-              .fillMaxSize()
-              .then(if (isCircular) Modifier.clip(CircleShape) else Modifier)
-              .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-            contentAlignment = Alignment.Center,
-          ) {
-            MiniAudioVisualizer(
-              isPlaying = isPlaybackActive,
-              color = Color.White,
-              modifier = Modifier.size(width = 18.dp, height = 16.dp),
-            )
-          }
+          MusicPlayingArtworkIndicator(
+            style = indicatorStyle,
+            isPlaybackActive = isPlaybackActive,
+            compact = true,
+          )
         }
         SelectionIndicator(
           selected = isSelected,
@@ -284,24 +288,33 @@ fun SharedMusicTrackListItem(
             )
           }
           if (audioFormatBadge != null) {
+            val isLosslessBadge = audioFormatBadge == "FLAC" || audioFormatBadge == "WAV" || audioFormatBadge == "ALAC"
             Surface(
-              shape = RoundedCornerShape(4.dp),
-              color = if (audioFormatBadge == "FLAC" || audioFormatBadge == "WAV" || audioFormatBadge == "ALAC") {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+              shape = CircleShape,
+              color = if (isLosslessBadge) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
               } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
               },
+              border = BorderStroke(
+                0.75.dp,
+                if (isLosslessBadge) {
+                  MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                } else {
+                  MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+                },
+              ),
             ) {
               Text(
                 text = audioFormatBadge,
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = if (audioFormatBadge == "FLAC" || audioFormatBadge == "WAV" || audioFormatBadge == "ALAC") {
+                fontWeight = FontWeight.Bold,
+                color = if (isLosslessBadge) {
                   MaterialTheme.colorScheme.primary
                 } else {
                   MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
               )
             }
           }
@@ -325,8 +338,14 @@ fun SharedMusicTrackListItem(
       }
 
       if (onFavoriteClick != null) {
+        val favTitle =
+          stringResource(
+            if (isFavorite) R.string.generic_remove_from_favorites else R.string.notification_add_to_favorites,
+          )
         Spacer(modifier = Modifier.width(4.dp))
-        IconButton(
+        AppTooltipIconButton(
+          tooltipTitle = favTitle,
+          tooltipDescription = if (isFavorite) "Remove track from Favorites" else "Add track to Favorites",
           onClick = onFavoriteClick,
           modifier = Modifier.size(48.dp).tvFocusHighlight(CircleShape, clipToShape = false),
         ) {
@@ -390,6 +409,11 @@ fun SharedMusicGridCard(
         .padding(if (isCircular) 8.dp else 5.dp),
       horizontalAlignment = if (isCircular) Alignment.CenterHorizontally else Alignment.Start,
     ) {
+      val audioPreferences = koinInject<AudioPreferences>()
+      val indicatorStyle by audioPreferences.musicPlayingIndicatorStyle.collectAsState()
+      val paused by PlaybackSession.propBoolean["pause"].collectAsState()
+      val isPlaybackActive = paused != true
+
       Box(
         modifier = Modifier
           .fillMaxWidth()
@@ -404,6 +428,7 @@ fun SharedMusicGridCard(
               url = artworkUrl,
               contentDescription = title,
               contentScale = ContentScale.Crop,
+              maxDimensionPx = 384,
               modifier = Modifier.fillMaxSize(),
             )
           }
@@ -426,22 +451,10 @@ fun SharedMusicGridCard(
 
         SelectionIndicator(isSelected, Modifier.align(Alignment.TopEnd).padding(6.dp))
         if (isPlaying && !isSelected) {
-          val paused by PlaybackSession.propBoolean["pause"].collectAsState()
-          val isPlaybackActive = paused != true
-          Box(
-            modifier = Modifier
-              .fillMaxSize()
-              .then(if (isCircular) Modifier.clip(CircleShape) else Modifier)
-              .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-            contentAlignment = Alignment.Center,
-          ) {
-            MiniAudioVisualizer(
-              isPlaying = isPlaybackActive,
-              color = Color.White,
-              modifier = Modifier.size(width = 28.dp, height = 24.dp),
-              barCount = 4,
-            )
-          }
+          MusicPlayingArtworkIndicator(
+            style = indicatorStyle,
+            isPlaybackActive = isPlaybackActive,
+          )
         }
       }
 
@@ -473,6 +486,13 @@ fun SharedMusicGridCard(
             color = if (isPlaying) MaterialTheme.colorScheme.primary.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = if (isCircular) TextAlign.Center else TextAlign.Start,
             modifier = Modifier.fillMaxWidth(),
+          )
+        }
+
+        if (isPlaying && indicatorStyle == MusicPlayingIndicatorStyle.CornerEqChip) {
+          MusicPlayingStatusRow(
+            isPlaybackActive = isPlaybackActive,
+            modifier = Modifier.padding(top = 2.dp),
           )
         }
 

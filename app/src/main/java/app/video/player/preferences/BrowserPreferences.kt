@@ -94,22 +94,10 @@ class BrowserPreferences(
   val musicSortField = preferenceStore.getEnum("music_sort_field", MusicSortField.TITLE)
   val musicSortOrder = preferenceStore.getEnum("music_sort_order", MusicSortOrder.ASCENDING)
 
-  // Audiobook view mode and sorting preferences
-  val audiobookSortType = preferenceStore.getEnum("audiobook_sort_type", AudiobookSortType.Title)
-  val audiobookSortOrder = preferenceStore.getEnum("audiobook_sort_order", SortOrder.Ascending)
-  val audiobookLayoutMode = preferenceStore.getEnum("audiobook_layout_mode", MediaLayoutMode.LIST)
-
   // Network sorting preferences
   val networkSortType = preferenceStore.getEnum("network_sort_type", NetworkSortType.Title)
   val networkSortOrder = preferenceStore.getEnum("network_sort_order", SortOrder.Ascending)
   val networkLayoutMode = preferenceStore.getEnum("network_layout_mode", MediaLayoutMode.LIST)
-  val jellyfinLayoutMode = preferenceStore.getEnum("jellyfin_layout_mode", MediaLayoutMode.GRID)
-  val jellyfinMusicViewMode = preferenceStore.getEnum("jellyfin_music_view_mode", MusicViewMode.GRID)
-  val jellyfinMusicSortField = preferenceStore.getEnum("jellyfin_music_sort_field", MusicSortField.TITLE)
-  val jellyfinMusicSortOrder = preferenceStore.getEnum("jellyfin_music_sort_order", MusicSortOrder.ASCENDING)
-  val navidromeViewMode = preferenceStore.getEnum("navidrome_view_mode", MusicViewMode.GRID)
-  val navidromeSortField = preferenceStore.getEnum("navidrome_sort_field", MusicSortField.TITLE)
-  val navidromeSortOrder = preferenceStore.getEnum("navidrome_sort_order", MusicSortOrder.ASCENDING)
 
   val folderViewMode = preferenceStore.getEnum("folder_view_mode", FolderViewMode.DualHorizon)
   val dualPaneForTablet = preferenceStore.getBoolean("dual_pane_for_tablet", false)
@@ -191,7 +179,6 @@ class BrowserPreferences(
   val onboardingCompleted = preferenceStore.getBoolean(ONBOARDING_COMPLETED_KEY, false)
 
   // DualHorizon & Media Library section visibility toggles
-  val homeScreenLayout = preferenceStore.getEnum("home_screen_layout", HomeScreenLayout.CinematicHorizon)
   val dualHorizonShowVideoRail = preferenceStore.getBoolean("bentofusion_show_video_rail", true)
   val dualHorizonShowAudioPulsing = preferenceStore.getBoolean("bentofusion_show_audio_pulsing", true)
   val cinematicShowHeroSpotlight = preferenceStore.getBoolean("cinematic_show_hero_spotlight", true)
@@ -232,15 +219,6 @@ class BrowserPreferences(
     },
   )
 
-  // Feature discovery hint for DualHorizon (Audio Pulsing gestures & interactive highlights)
-  val dualHorizonHintDismissed = preferenceStore.getBoolean("bentofusion_hint_dismissed", false)
-
-  // Spotlight Gestures Guide hint seen state (shows automatically one time)
-  val spotlightGesturesHintSeen = preferenceStore.getBoolean("spotlight_gestures_hint_seen", false)
-
-  // Show gestures guide every time on launch (don't remember dismissal)
-  val spotlightGesturesShowEveryTime = preferenceStore.getBoolean("spotlight_gestures_show_every_time", false)
-
   // How to play / stream hint dismissal state for Network Streaming screen
   val networkStreamHintDismissed = preferenceStore.getBoolean("network_stream_hint_dismissed", false)
 
@@ -267,6 +245,9 @@ class BrowserPageViewPreferences internal constructor(
   inheritGlobalLayout: Boolean = true,
   thumbnailsByDefault: Boolean = !folderDefaults,
 ) {
+  private val legacyMigrated = preferenceStore.getBoolean("${prefix}_legacy_migrated", false)
+  private val shouldMigrateLegacy = !legacyMigrated.get()
+
   val layoutMode =
     if (inheritGlobalLayout) {
       preferenceStore
@@ -309,6 +290,12 @@ class BrowserPageViewPreferences internal constructor(
   val showStreamDetails = boolean("show_stream_details", true, "show_playlist_stream_details")
   val audioCoverArtSize = integer("audio_cover_art_size", 48, "music_cover_art_size")
 
+  init {
+    if (shouldMigrateLegacy) {
+      legacyMigrated.set(true)
+    }
+  }
+
   private fun boolean(key: String, defaultValue: Boolean, legacyKey: String = key): Preference<Boolean> =
     preferenceStore.getBoolean("${prefix}_$key", defaultValue)
       .initializeFrom(preferenceStore.getBoolean(legacyKey, defaultValue))
@@ -319,7 +306,7 @@ class BrowserPageViewPreferences internal constructor(
 
   private fun <T> Preference<T>.initializeFrom(legacy: Preference<T>): Preference<T> =
     apply {
-      if (!isSet()) set(legacy.get())
+      if (shouldMigrateLegacy && !isSet()) set(legacy.get())
     }
 }
 

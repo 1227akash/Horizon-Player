@@ -9,12 +9,15 @@
 
 package app.video.player.ui.browser.cinematichorizon
 
+import androidx.compose.ui.graphics.graphicsLayer
+
 import android.content.Intent
 import app.video.player.ui.mediainfo.overviewBadges
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -25,8 +28,11 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import app.video.player.ui.browser.components.mediaItemMotion
+import app.video.player.ui.theme.AppMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -132,7 +138,11 @@ import androidx.compose.ui.unit.sp
 import app.video.player.domain.media.model.Video
 import app.video.player.domain.recentlyplayed.repository.RecentlyPlayedRepository
 import android.net.Uri
+import app.video.player.preferences.AudioPreferences
+import app.video.player.preferences.MusicPlayingIndicatorStyle
 import app.video.player.preferences.DualHorizonHeaderStyle
+import app.video.player.ui.player.controls.components.MusicPlayingArtworkIndicator
+import app.video.player.ui.player.controls.components.MusicPlayingStatusRow
 import app.video.player.preferences.HeroSpotlightSeekbarStyle
 import app.video.player.preferences.BrowserPreferences
 import app.video.player.preferences.MediaLibraryType
@@ -236,6 +246,132 @@ fun getAudioCodec(video: Video): String {
   }
 }
 
+private val HOME_RELEASE_TAG_REGEX = Regex(
+  """(?i)\b(2160p|1080p|720p|480p|4k|uhd|fhd|hd|bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|hdtv|remux|hdr10\+?|hdr|dv|dolby\.?vision|x265|x264|h\.?265|h\.?264|hevc|av1|10bit|10-bit|8bit|aac|ac3|eac3|dts(?:-hd)?|truehd|atmos|flac|mp3|opus|yts|rarbg|amzn|nf)\b.*$""",
+)
+private val HOME_YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
+
+private fun extractYearToken(raw: String): String? =
+  HOME_YEAR_REGEX.find(raw)?.groupValues?.get(1)
+
+private fun cleanHomeMediaTitle(raw: String): String {
+  var cleaned = raw
+    .replace('_', ' ')
+    .replace(Regex("""\s+"""), " ")
+    .trim()
+  // Preserve dotted version numbers like "2.22" while cleaning filename dots between words
+  cleaned = cleaned.replace(Regex("""(?<!\d)\.(?!\d)"""), " ")
+  cleaned = cleaned.replace(HOME_RELEASE_TAG_REGEX, "")
+  cleaned = cleaned.replace(Regex("""\[[^\]]*\]$"""), "")
+  cleaned = cleaned.replace(Regex("""[\s\-–—\.\(]+$"""), "").trim()
+  // Balance unclosed parenthesis left behind by truncated release tags
+  if (cleaned.count { it == '(' } > cleaned.count { it == ')' }) {
+    cleaned = cleaned.substringBeforeLast('(').trim()
+  }
+  return cleaned.ifBlank { raw.replace('_', ' ').trim() }
+}
+
+@Composable
+private fun HomeAudioSpectrumBars(
+  isPlaying: Boolean,
+  colorStart: Color,
+  colorEnd: Color,
+  modifier: Modifier = Modifier,
+  barCount: Int = 22,
+) {
+  val reduceMotion = AppMotion.shouldReduceMotion()
+  val animPhase by if (isPlaying && !reduceMotion) {
+    val transition = rememberInfiniteTransition(label = "homeSpectrum")
+    transition.animateFloat(
+      initialValue = 0f,
+      targetValue = (2.0 * PI).toFloat(),
+      animationSpec = infiniteRepeatable(
+        animation = tween(durationMillis = 1500, easing = LinearEasing),
+        repeatMode = RepeatMode.Restart,
+      ),
+      label = "homeSpectrumPhase",
+    )
+  } else {
+    remember { mutableFloatStateOf(0.8f) }
+  }
+  val ampScale by animateFloatAsState(
+    targetValue = if (isPlaying) 1f else 0.34f,
+    animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessLow),
+    label = "homeSpectrumAmp",
+  )
+
+  Canvas(modifier = modifier) {
+    val count = barCount.coerceAtLeast(6)
+    val gap = 3.dp.toPx()
+    val totalGap = gap * (count - 1)
+    val barW = ((size.width - totalGap) / count).coerceAtLeast(2f)
+    val corner = androidx.compose.ui.geometry.CornerRadius(barW / 2f, barW / 2f)
+    val brush = Brush.verticalGradient(colors = listOf(colorStart, colorEnd))
+
+    for (i in 0 until count) {
+      val norm = i.toFloat() / (count - 1).coerceAtLeast(1)
+      val waveA = 0.5f + 0.5f * sin(animPhase * 1.0f + i * 0.62f)
+      val waveB = 0.5f + 0.5f * sin(animPhase * 2.0f - i * 0.95f)
+      val envelope = 0.45f + 0.55f * sin(norm * PI.toFloat())
+      val heightFrac = (0.18f + (waveA * 0.58f + waveB * 0.42f) * 0.78f * envelope) * ampScale
+      val barH = (size.height * heightFrac.coerceIn(0.14f, 0.96f))
+      val x = i * (barW + gap)
+      val y = size.height - barH
+      drawRoundRect(
+        brush = brush,
+        topLeft = Offset(x, y),
+        size = androidx.compose.ui.geometry.Size(barW, barH),
+        cornerRadius = corner,
+        alpha = if (isPlaying) 0.94f else 0.55f,
+      )
+    }
+  }
+}
+
+@Composable
+private fun MiniEqualizerBadge(
+  isPlaying: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val reduceMotion = AppMotion.shouldReduceMotion()
+  val phase by if (isPlaying && !reduceMotion) {
+    rememberInfiniteTransition(label = "miniEq").animateFloat(
+      initialValue = 0f,
+      targetValue = (2.0 * PI).toFloat(),
+      animationSpec = infiniteRepeatable(
+        animation = tween(durationMillis = 900, easing = LinearEasing),
+        repeatMode = RepeatMode.Restart,
+      ),
+      label = "miniEqPhase",
+    )
+  } else {
+    remember { mutableFloatStateOf(1f) }
+  }
+  Surface(
+    modifier = modifier,
+    shape = RoundedCornerShape(6.dp),
+    color = Color.Black.copy(alpha = 0.68f),
+    border = BorderStroke(0.6.dp, Color(0xFFFFD54F).copy(alpha = 0.45f)),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp).height(11.dp),
+      horizontalArrangement = Arrangement.spacedBy(2.dp),
+      verticalAlignment = Alignment.Bottom,
+    ) {
+      for (i in 0 until 3) {
+        val hFrac = if (isPlaying) (0.35f + 0.65f * (0.5f + 0.5f * sin(phase + i * 1.9f))) else 0.35f
+        Box(
+          modifier = Modifier
+            .width(2.5.dp)
+            .fillMaxHeight(hFrac)
+            .clip(RoundedCornerShape(2.dp))
+            .background(Color(0xFFFFD54F)),
+        )
+      }
+    }
+  }
+}
+
 /**
  * Dual Horizon Hub Header
  * Integrates a liquid-glass Hero Spotlight Card (with dynamic audio visualizer / video resume)
@@ -268,9 +404,6 @@ fun DualHorizonHeader(
   val recentlyPlayedRepo = koinInject<RecentlyPlayedRepository>()
   val recentEntities by recentlyPlayedRepo.observeRecentlyPlayed(limit = 50).collectAsState(initial = emptyList())
   val browserPreferences = koinInject<BrowserPreferences>()
-  val dualHorizonHintDismissed by browserPreferences.dualHorizonHintDismissed.collectAsState()
-  val spotlightGesturesHintSeen by browserPreferences.spotlightGesturesHintSeen.collectAsState()
-  val spotlightGesturesShowEveryTime by browserPreferences.spotlightGesturesShowEveryTime.collectAsState()
   val showVideoRail by browserPreferences.dualHorizonShowVideoRail.collectAsState()
   val showAudioPulsing by browserPreferences.dualHorizonShowAudioPulsing.collectAsState()
   val showCinematicSpotlight by browserPreferences.cinematicShowHeroSpotlight.collectAsState()
@@ -522,6 +655,7 @@ fun DualHorizonHeader(
     dualHorizonHeaderStyle = dualHorizonHeaderStyle,
     heroSpotlightSeekbarStyle = heroSpotlightSeekbarStyle,
     onPlayMedia = onPlayMedia,
+    onFilterSelected = onFilterSelected,
     playAudioInBackground = { targetVideo, pos -> playAudioInBackground(targetVideo, pos) },
     onVideoAction = { actionTargetVideo = it },
   )
@@ -637,15 +771,12 @@ private fun CinematicHorizonContent(
   dualHorizonHeaderStyle: DualHorizonHeaderStyle = DualHorizonHeaderStyle.LiquidCapsule,
   heroSpotlightSeekbarStyle: HeroSpotlightSeekbarStyle = HeroSpotlightSeekbarStyle.TimestampPill,
   onPlayMedia: (Video, Double?, List<Video>) -> Unit,
+  onFilterSelected: ((MediaLibraryType) -> Unit)? = null,
   playAudioInBackground: (Video, Double?) -> Unit,
   onVideoAction: (Video) -> Unit,
 ) {
   val context = LocalContext.current
-  val browserPreferences = koinInject<BrowserPreferences>()
-  val spotlightGesturesHintSeen by browserPreferences.spotlightGesturesHintSeen.collectAsState()
-  val spotlightGesturesShowEveryTime by browserPreferences.spotlightGesturesShowEveryTime.collectAsState()
-  val isPaused by PlaybackSession.propBoolean["pause"].collectAsState()
-  val livePos = PlaybackSession.propInt["time-pos"].collectAsState().value?.toDouble()
+  val inAppMusicSheet = app.video.player.ui.player.LocalInAppMusicSheet.current
 
   val spotlightItem = heroVideo ?: videoItems.firstOrNull() ?: heroAudio ?: sortedAudioByTitle.firstOrNull()
   val heroToDisplay = heroAudio ?: (if (videoItems.isEmpty()) heroVideo else null)
@@ -658,15 +789,6 @@ private fun CinematicHorizonContent(
   val portraitHeroHeight = (290f * spotlightScale.coerceIn(0.7f, 1.3f)).dp
 
   val hasDualHeroLandscape = isLandscape && showSpotlight && spotlightItem != null && showAudioPulsing && heroToDisplay != null
-
-  var showGestureInfoPopup by rememberSaveable { mutableStateOf(false) }
-
-  // Automatically show the gestures hint guide ONE TIME on initial launch.
-  LaunchedEffect(spotlightGesturesHintSeen) {
-    if (!spotlightGesturesHintSeen) {
-      showGestureInfoPopup = true
-    }
-  }
 
   @Composable
   fun RenderAudioPulsingCard(
@@ -684,10 +806,10 @@ private fun CinematicHorizonContent(
       (((heroToDisplay.progressPercentage!! * heroToDisplay.video.duration) / 1000L).toLong()).toDouble()
     } else 0.0
 
-    val audioResumePos = if (isCurrentlyInSession && livePos != null && livePos > 0.0) {
-      livePos
-    } else {
-      savedPos
+    val audioResumePos = savedPos
+    fun resolveAudioResumePos(): Double {
+      val live = if (isCurrentlyInSession) PlaybackSession.propInt["time-pos"].value?.toDouble() else null
+      return if (live != null && live > 0.0) live else audioResumePos
     }
 
     val nextTrackTitle = remember(sortedAudioByTitle, currentSessionItem, heroToDisplay.video) {
@@ -716,15 +838,23 @@ private fun CinematicHorizonContent(
       includeHorizontalPadding = includeHorizontalPadding,
       modifier = modifier,
       nextTrackTitle = nextTrackTitle,
-      onOpenGestureHint = { showGestureInfoPopup = true },
       onClick = {
         if (heroToDisplay.video.isAudio) {
           if (isCurrentlyInSession) {
-            val currentPaused = isPaused ?: false
-            PlaybackSession.setPropertyBoolean("pause", !currentPaused)
-          } else {
-            playAudioInBackground(heroToDisplay.video, audioResumePos.takeIf { it > 0.0 })
+            if (inAppMusicSheet?.expand() == true) return@HeroSpotlightCard
+            if (PlaybackSession.isInitialized) {
+              val intent = Intent(context, PlayerActivity::class.java).apply {
+                action = MediaPlaybackService.ACTION_OPEN_PLAYER
+                putExtra("is_audio", true)
+                putExtra("internal_launch", true)
+                putExtra("launch_source", "audio_pulsing")
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+              }
+              runCatching { context.startActivity(intent) }
+              return@HeroSpotlightCard
+            }
           }
+          onPlayMedia(heroToDisplay.video, audioResumePos.takeIf { it > 0.0 }, sortedAudioByTitle.map { it.video })
         } else {
           onPlayMedia(heroToDisplay.video, audioResumePos.takeIf { it > 0.0 }, videoItems.map { it.video })
         }
@@ -767,10 +897,10 @@ private fun CinematicHorizonContent(
       },
       onPlayPause = {
         if (isCurrentlyInSession) {
-          val currentPaused = isPaused ?: false
+          val currentPaused = PlaybackSession.propBoolean["pause"].value ?: false
           PlaybackSession.setPropertyBoolean("pause", !currentPaused)
         } else {
-          playAudioInBackground(heroToDisplay.video, audioResumePos.takeIf { it > 0.0 })
+          playAudioInBackground(heroToDisplay.video, resolveAudioResumePos().takeIf { it > 0.0 })
         }
       },
       onNext = {
@@ -792,8 +922,35 @@ private fun CinematicHorizonContent(
     )
   }
 
-  Column(
+  val videoGlowColor = MaterialTheme.colorScheme.primary
+  val musicGlowColor = Color(0xFFFFAE2B)
+
+  Box(
     modifier = modifier
+      .fillMaxWidth()
+      .background(
+        Brush.radialGradient(
+          colors = listOf(
+            videoGlowColor.copy(alpha = 0.17f),
+            Color.Transparent,
+          ),
+          center = Offset(220f, 120f),
+          radius = 780f,
+        ),
+      )
+      .background(
+        Brush.radialGradient(
+          colors = listOf(
+            musicGlowColor.copy(alpha = 0.14f),
+            Color.Transparent,
+          ),
+          center = Offset(1080f, 220f),
+          radius = 820f,
+        ),
+      ),
+  ) {
+  Column(
+    modifier = Modifier
       .fillMaxWidth()
       .padding(bottom = 16.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -801,18 +958,12 @@ private fun CinematicHorizonContent(
     // 0. Panoramic Spotlight Hero Box / Landscape Dual Hero Single Row
     if (hasDualHeroLandscape) {
       val video = spotlightItem.video
-      val isSessionPlaying = remember(currentSessionItem, video) {
-        matchesPlaybackItem(video, currentSessionItem)
-      }
-      val resumePos = if (isSessionPlaying && livePos != null && livePos > 0.0) {
-        livePos
-      } else {
+      val resumePos =
         spotlightItem.timeRemaining?.let { rem ->
           ((video.duration / 1000L) - rem).coerceAtLeast(0L).toDouble()
         } ?: if ((spotlightItem.progressPercentage ?: 0f) > 0f && video.duration > 0L) {
           (((spotlightItem.progressPercentage!! * video.duration) / 1000L).toLong()).toDouble()
         } else 0.0
-      }
 
       Row(
         modifier = Modifier
@@ -831,7 +982,6 @@ private fun CinematicHorizonContent(
           videoItems = videoItems,
           cardHeight = landscapeHeroHeight,
           modifier = Modifier.weight(1f),
-          onOpenGestureHint = { showGestureInfoPopup = true },
         )
 
         // Right: Audio Pulsing Hero Spotlight Card
@@ -843,18 +993,12 @@ private fun CinematicHorizonContent(
       }
     } else if (showSpotlight && spotlightItem != null) {
       val video = spotlightItem.video
-      val isSessionPlaying = remember(currentSessionItem, video) {
-        matchesPlaybackItem(video, currentSessionItem)
-      }
-      val resumePos = if (isSessionPlaying && livePos != null && livePos > 0.0) {
-        livePos
-      } else {
+      val resumePos =
         spotlightItem.timeRemaining?.let { rem ->
           ((video.duration / 1000L) - rem).coerceAtLeast(0L).toDouble()
         } ?: if ((spotlightItem.progressPercentage ?: 0f) > 0f && video.duration > 0L) {
           (((spotlightItem.progressPercentage!! * video.duration) / 1000L).toLong()).toDouble()
         } else 0.0
-      }
 
       Box(
         modifier = Modifier.fillMaxWidth(),
@@ -872,7 +1016,6 @@ private fun CinematicHorizonContent(
             .fillMaxWidth()
             .widthIn(max = 800.dp)
             .padding(horizontal = 16.dp),
-          onOpenGestureHint = { showGestureInfoPopup = true },
         )
       }
     }
@@ -894,17 +1037,19 @@ private fun CinematicHorizonContent(
               accentColor = MaterialTheme.colorScheme.primary,
               count = videoItems.size,
               style = dualHorizonHeaderStyle,
+              onSeeAllClick = onFilterSelected?.let { cb -> { cb(MediaLibraryType.Video) } },
             ) {
               LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
               ) {
-                items(items = videoItems, key = { it.video.path }) { item ->
+                items(items = videoItems, key = { it.video.path }, contentType = { "bento_video" }) { item ->
                   BentoHorizonVideoCard(
                     item = item,
                     scale = videoRailScale,
                     onClick = { onPlayMedia(item.video, null, videoItems.map { it.video }) },
                     onLongClick = { onVideoAction(item.video) },
+                    modifier = mediaItemMotion(),
                   )
                 }
               }
@@ -928,17 +1073,19 @@ private fun CinematicHorizonContent(
               accentColor = MaterialTheme.colorScheme.tertiary,
               count = sortedAudioByTitle.size,
               style = dualHorizonHeaderStyle,
+              onSeeAllClick = onFilterSelected?.let { cb -> { cb(MediaLibraryType.Audio) } },
             ) {
               LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
               ) {
-                items(items = sortedAudioByTitle, key = { it.video.path }) { item ->
+                items(items = sortedAudioByTitle, key = { it.video.path }, contentType = { "bento_audio" }) { item ->
                   BentoHorizonAudioCard(
                     item = item,
                     scale = musicRailScale,
                     onClick = { playAudioInBackground(item.video, null) },
                     onLongClick = { onVideoAction(item.video) },
+                    modifier = mediaItemMotion(),
                   )
                 }
               }
@@ -948,188 +1095,6 @@ private fun CinematicHorizonContent(
       }
     }
   }
-
-  if (showGestureInfoPopup) {
-    SpotlightGesturesInfoDialog(
-      initialShowEveryTime = spotlightGesturesShowEveryTime,
-      onDismiss = { showEveryTime ->
-        showGestureInfoPopup = false
-        browserPreferences.spotlightGesturesHintSeen.set(true)
-        browserPreferences.spotlightGesturesShowEveryTime.set(showEveryTime)
-      },
-    )
-  }
-}
-
-/**
- * DualHorizon Key Feature Discovery Card
- * Displays an elegant Liquid Glass card introducing Audio Pulsing gestures
- * and Horizon quick navigation right after permission setup.
- */
-@Composable
-fun DualHorizonFeatureHintCard(
-  onDismiss: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
-  val primaryColor = MaterialTheme.colorScheme.primary
-  val tertiaryColor = MaterialTheme.colorScheme.tertiary
-
-  Surface(
-    modifier = modifier,
-    shape = RoundedCornerShape(20.dp),
-    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
-    tonalElevation = 4.dp,
-    shadowElevation = 8.dp,
-    border = BorderStroke(
-      1.dp,
-      Brush.linearGradient(
-        colors = listOf(
-          tertiaryColor.copy(alpha = 0.5f),
-          primaryColor.copy(alpha = 0.25f),
-          Color.Transparent,
-        ),
-      ),
-    ),
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Surface(
-            shape = CircleShape,
-            color = tertiaryColor.copy(alpha = 0.18f),
-            modifier = Modifier.size(34.dp),
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              Text(
-                text = "✨",
-                fontSize = 16.sp,
-              )
-            }
-          }
-          Column {
-            Text(
-              text = "Fusion Features",
-              style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-              text = "Audio Pulsing & Gesture Controls",
-              style = MaterialTheme.typography.labelSmall,
-              color = tertiaryColor,
-              fontWeight = FontWeight.SemiBold,
-            )
-          }
-        }
-
-        Surface(
-          shape = CircleShape,
-          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-          modifier = Modifier
-            .size(32.dp)
-            .clickable(onClick = onDismiss),
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Text(
-              text = "✕",
-              fontSize = 14.sp,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-      }
-
-      Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        // Feature 1: Audio Pulsing Tap & Gestures
-        Row(
-          verticalAlignment = Alignment.Top,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Text(
-            text = "🎵",
-            fontSize = 16.sp,
-            modifier = Modifier.padding(top = 2.dp),
-          )
-          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-              text = "Live Audio Pulsing Gestures",
-              style = MaterialTheme.typography.bodyMedium,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-              text = "Tap the hero card to Play/Pause with pulsing aura. Swipe left or right anywhere on the card to skip songs instantly with haptics!",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              lineHeight = 16.sp,
-            )
-          }
-        }
-
-        // Feature 2: Quick Long-Press Actions
-        Row(
-          verticalAlignment = Alignment.Top,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Text(
-            text = "⚡",
-            fontSize = 16.sp,
-            modifier = Modifier.padding(top = 2.dp),
-          )
-          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-              text = "Horizon Rails & Quick Actions",
-              style = MaterialTheme.typography.bodyMedium,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-              text = "Long-press any media card to rename, hide, or delete. Long-press the Audio Pulsing hero card to expand into full player mode.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              lineHeight = 16.sp,
-            )
-          }
-        }
-      }
-
-      // Action button
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
-      ) {
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = MaterialTheme.colorScheme.primary,
-          modifier = Modifier
-            .clickable(onClick = onDismiss),
-        ) {
-          Text(
-            text = "Got it",
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onPrimary,
-          )
-        }
-      }
-    }
   }
 }
 
@@ -1191,11 +1156,13 @@ fun DualHorizonRails(
           items(
             items = videoItems,
             key = { it.video.path },
+            contentType = { "bento_video" },
           ) { item ->
             BentoHorizonVideoCard(
               item = item,
               onClick = { onPlayMedia(item.video, null, videoItems.map { it.video }) },
               onLongClick = onItemLongClick?.let { { it(item.video) } },
+              modifier = mediaItemMotion(),
             )
           }
         }
@@ -1218,11 +1185,13 @@ fun DualHorizonRails(
           items(
             items = sortedAudioByTitle,
             key = { it.video.path },
+            contentType = { "bento_audio" },
           ) { item ->
             BentoHorizonAudioCard(
               item = item,
               onClick = { onPlayMedia(item.video, null, sortedAudioByTitle.map { it.video }) },
               onLongClick = onItemLongClick?.let { { it(item.video) } },
+              modifier = mediaItemMotion(),
             )
           }
         }
@@ -1238,6 +1207,7 @@ private fun HorizonRailSection(
   accentColor: Color,
   count: Int,
   style: DualHorizonHeaderStyle = DualHorizonHeaderStyle.LiquidCapsule,
+  onSeeAllClick: (() -> Unit)? = null,
   content: @Composable () -> Unit,
 ) {
   val isMusic = title.contains("Music", ignoreCase = true)
@@ -1251,9 +1221,10 @@ private fun HorizonRailSection(
       modifier = Modifier
         .fillMaxWidth()
         .padding(horizontal = 16.dp),
-      horizontalArrangement = Arrangement.Start,
+      horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
+      Box(modifier = Modifier.weight(1f)) {
       when (style) {
         // 1. Liquid Glass Aura Capsule (Original / Enhanced)
         DualHorizonHeaderStyle.LiquidCapsule -> {
@@ -1417,12 +1388,13 @@ private fun HorizonRailSection(
                 shape = RoundedCornerShape(999.dp),
                 color = Color.White.copy(alpha = 0.06f),
                 border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.12f)),
+                modifier = if (onSeeAllClick != null) Modifier.clickable { onSeeAllClick() } else Modifier,
               ) {
                 Text(
-                  text = "Browse",
+                  text = if (onSeeAllClick != null) "See all ›" else "Browse",
                   style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                  color = if (onSeeAllClick != null) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                 )
               }
             }
@@ -1503,6 +1475,21 @@ private fun HorizonRailSection(
           }
         }
       }
+      }
+      if (onSeeAllClick != null && style != DualHorizonHeaderStyle.BentoStrip) {
+        Text(
+          text = "See all ›",
+          style = MaterialTheme.typography.labelMedium.copy(
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp,
+          ),
+          color = accentColor,
+          modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable { onSeeAllClick() }
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+      }
     }
 
     content()
@@ -1570,6 +1557,7 @@ private fun BentoHorizonVideoCard(
         BentoMediaThumbnail(
           video = video,
           modifier = Modifier.fillMaxSize(),
+          showPlayOverlay = false,
         )
 
         // Top-left resolution or format badge
@@ -1583,7 +1571,7 @@ private fun BentoHorizonVideoCard(
         Surface(
           modifier = Modifier
             .padding(7.dp)
-            .align(Alignment.TopStart),
+            .align(Alignment.BottomEnd),
           shape = RoundedCornerShape(6.dp),
           color = Color.Black.copy(alpha = 0.72f),
           border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
@@ -1596,25 +1584,6 @@ private fun BentoHorizonVideoCard(
             ),
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-          )
-        }
-
-        // Bottom-right duration pill
-        Surface(
-          modifier = Modifier
-            .padding(7.dp)
-            .align(Alignment.BottomEnd),
-          shape = RoundedCornerShape(6.dp),
-          color = Color.Black.copy(alpha = 0.75f),
-        ) {
-          Text(
-            text = video.durationFormatted,
-            style = MaterialTheme.typography.labelSmall.copy(
-              fontSize = 9.5.sp,
-              fontWeight = FontWeight.Medium,
-            ),
-            color = Color.White,
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
           )
         }
 
@@ -1648,7 +1617,7 @@ private fun BentoHorizonVideoCard(
         verticalArrangement = Arrangement.spacedBy(3.dp),
       ) {
         Text(
-          text = FileTypeUtils.stripExtension(video.displayName),
+          text = cleanHomeMediaTitle(FileTypeUtils.stripExtension(video.displayName)),
           style = MaterialTheme.typography.titleSmall.copy(
             fontSize = 14.5.sp,
             fontWeight = FontWeight.Bold,
@@ -1695,7 +1664,23 @@ private fun BentoHorizonAudioCard(
   val displayTime = remember(video.durationFormatted) {
     video.durationFormatted.ifBlank { "00:00" }
   }
+  val playbackSessionState by PlaybackSession.state.collectAsState()
+  val livePositionSec by PlaybackSession.propInt["time-pos"].collectAsState()
+  val liveDurationSec by PlaybackSession.propInt["duration"].collectAsState()
+  val isCurrentlyInSession = remember(playbackSessionState.currentItem, video) {
+    matchesPlaybackItem(video, playbackSessionState.currentItem)
+  }
+  val effectiveProgress = if (isCurrentlyInSession && livePositionSec != null && livePositionSec!! >= 0) {
+    val totalSec = if (liveDurationSec != null && liveDurationSec!! > 0) liveDurationSec!!.toLong() else (video.duration / 1000L).coerceAtLeast(0L)
+    if (totalSec > 0L) (livePositionSec!!.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f) else progress
+  } else {
+    progress
+  }
   val haptics = LocalHapticFeedback.current
+  val audioPreferences = koinInject<app.video.player.preferences.AudioPreferences>()
+  val indicatorStyle by audioPreferences.musicPlayingIndicatorStyle.collectAsState()
+  val paused by PlaybackSession.propBoolean["pause"].collectAsState()
+  val isPlaybackActive = paused != true
   val cardWidth = (164f * scale.coerceIn(0.7f, 1.3f)).dp
   val thumbHeight = (186f * scale.coerceIn(0.7f, 1.3f)).dp
 
@@ -1714,9 +1699,20 @@ private fun BentoHorizonAudioCard(
       ),
     shape = RoundedCornerShape(18.dp),
     colors = CardDefaults.cardColors(
-      containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+      containerColor = if (isCurrentlyInSession) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+      } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+      },
     ),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f)),
+    border = BorderStroke(
+      width = if (isCurrentlyInSession) 1.5.dp else 1.dp,
+      color = if (isCurrentlyInSession) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+      } else {
+        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f)
+      },
+    ),
   ) {
     Column(modifier = Modifier.fillMaxWidth()) {
       // Artwork Area - Wider Portrait Music Poster
@@ -1729,7 +1725,17 @@ private fun BentoHorizonAudioCard(
         BentoMediaThumbnail(
           video = video,
           modifier = Modifier.fillMaxSize(),
+          showPlayOverlay = false,
         )
+
+        if (isCurrentlyInSession) {
+          MiniEqualizerBadge(
+            isPlaying = isPlaybackActive,
+            modifier = Modifier
+              .align(Alignment.TopEnd)
+              .padding(7.dp),
+          )
+        }
 
         // Top-left Lossless / Original Audio Codec Badge
         Surface(
@@ -1770,15 +1776,15 @@ private fun BentoHorizonAudioCard(
           )
         }
 
-        // Mini progress indicator on thumbnail if track is in progress
-        if (progress != null && progress > 0f && !item.isWatched) {
+        // Mini progress indicator on thumbnail if track is playing or in progress
+        if (effectiveProgress != null && effectiveProgress > 0f && (!item.isWatched || isCurrentlyInSession)) {
           LinearProgressIndicator(
-            progress = { progress },
+            progress = { effectiveProgress },
             modifier = Modifier
               .fillMaxWidth()
               .height(3.5.dp)
               .align(Alignment.BottomCenter),
-            color = MaterialTheme.colorScheme.tertiary,
+            color = if (isCurrentlyInSession) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
             trackColor = Color.Transparent,
           )
         }
@@ -1791,7 +1797,7 @@ private fun BentoHorizonAudioCard(
           .background(
             Brush.verticalGradient(
               colors = listOf(
-                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f),
+                (if (isCurrentlyInSession) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary).copy(alpha = if (isCurrentlyInSession) 0.18f else 0.12f),
                 Color.Transparent,
               ),
             ),
@@ -1804,10 +1810,10 @@ private fun BentoHorizonAudioCard(
           text = title,
           style = MaterialTheme.typography.titleSmall.copy(
             fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = if (isCurrentlyInSession) FontWeight.ExtraBold else FontWeight.Bold,
             lineHeight = 18.sp,
           ),
-          color = MaterialTheme.colorScheme.onSurface,
+          color = if (isCurrentlyInSession) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -1817,9 +1823,15 @@ private fun BentoHorizonAudioCard(
             style = MaterialTheme.typography.bodySmall.copy(
               fontSize = 12.sp,
             ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (isCurrentlyInSession) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+          )
+        }
+        if (isCurrentlyInSession && indicatorStyle == MusicPlayingIndicatorStyle.CornerEqChip) {
+          MusicPlayingStatusRow(
+            isPlaybackActive = isPlaybackActive,
+            modifier = Modifier.padding(top = 1.dp),
           )
         }
       }
@@ -1845,7 +1857,6 @@ private fun HeroSpotlightBox(
   videoItems: List<VideoWithPlaybackInfo>,
   cardHeight: androidx.compose.ui.unit.Dp,
   modifier: Modifier = Modifier,
-  onOpenGestureHint: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val haptics = LocalHapticFeedback.current
@@ -1993,33 +2004,7 @@ private fun HeroSpotlightBox(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Surface(
-        shape = CircleShape,
-        color = Color.Black.copy(alpha = 0.5f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          if (isCurrentlyInSession) {
-            Box(
-              modifier = Modifier
-                .size(6.dp)
-                .background(Color(0xFF00E5FF), CircleShape),
-            )
-          }
-          Text(
-            text = if (isCurrentlyInSession && !video.isAudio) "NOW PLAYING IN PIP" else (if (video.isAudio) "SONIC HORIZON" else "CONTINUE WATCHING"),
-            style = MaterialTheme.typography.labelSmall.copy(
-              fontWeight = FontWeight.ExtraBold,
-              letterSpacing = 1.2.sp,
-            ),
-            color = Color.White,
-          )
-        }
-      }
+      // Top status pill removed; only movie title, badges, and seekbar are shown.
     }
 
     // Bottom Hero Info & Seekbar (Concept 1: Premier Cinema with Smart Media Badges & Depth Typography)
@@ -2052,12 +2037,16 @@ private fun HeroSpotlightBox(
         }
       }
       if (formatBadges.isNotEmpty()) {
+      val appearancePreferences: app.video.player.preferences.AppearancePreferences = org.koin.compose.koinInject()
+      val showContinueWatchingBadges by appearancePreferences.showContinueWatchingBadges.collectAsState()
+      if (showContinueWatchingBadges) {
         app.video.player.ui.player.controls.components.MediaFormatBadges(
           badges = formatBadges,
           logoHeight = 14.dp,
           foreground = Color.White,
           background = Color.Black.copy(alpha = 0.6f),
         )
+        }
       }
 
       // Smart Media Badges Row
@@ -2214,7 +2203,6 @@ private fun HeroSpotlightCard(
   cardHeight: androidx.compose.ui.unit.Dp? = null,
   includeHorizontalPadding: Boolean = true,
   nextTrackTitle: String? = null,
-  onOpenGestureHint: () -> Unit = {},
 ) {
   val appearancePreferences = koinInject<AppearancePreferences>()
   val browserPreferences = koinInject<BrowserPreferences>()
@@ -2267,7 +2255,7 @@ private fun HeroSpotlightCard(
 
 
   val infiniteTransition = rememberInfiniteTransition(label = "bentoPulse")
-  val pulseScale by infiniteTransition.animateFloat(
+  val pulseScaleState = infiniteTransition.animateFloat(
     initialValue = 0.85f,
     targetValue = 1.25f,
     animationSpec = infiniteRepeatable(
@@ -2291,7 +2279,9 @@ private fun HeroSpotlightCard(
   val thresholdPx = with(density) { 56.dp.toPx() }
   val maxDragPx = with(density) { 120.dp.toPx() }
 
-  val gestureModifier = Modifier.pointerInput(isAudio) {
+  // Remove the card-wide tap/drag gesture on audio cards so the dedicated Play/Pause
+  // and Next buttons never get double-toggled or swallowed by pointerInput.
+  val gestureModifier = if (isAudio) Modifier else Modifier.pointerInput(Unit) {
     val touchSlop = viewConfiguration.touchSlop
     val longPressTimeout = viewConfiguration.longPressTimeoutMillis
 
@@ -2312,7 +2302,7 @@ private fun HeroSpotlightCard(
           if (abs(diff.y) > touchSlop && abs(diff.y) > abs(diff.x)) {
             return@withTimeoutOrNull BentoCardGesture.VerticalScroll
           }
-          if (isAudio && abs(diff.x) > touchSlop) {
+          if (!isAudio && abs(diff.x) > touchSlop) {
             initialDeltaX = diff.x
             return@withTimeoutOrNull BentoCardGesture.Drag
           }
@@ -2333,8 +2323,10 @@ private fun HeroSpotlightCard(
         }
         null -> {
           // Long press triggered
-          haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-          onLongClickState()
+          if (!isAudio) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            onLongClickState()
+          }
           while (true) {
             val event = awaitPointerEvent()
             val change = event.changes.firstOrNull { it.id == pointerId } ?: break
@@ -2446,7 +2438,7 @@ private fun HeroSpotlightCard(
       modifier = Modifier
         .fillMaxWidth()
         .then(if (cardHeight != null) Modifier.height(cardHeight) else if (isLandscapeCard) Modifier.height(236.dp) else Modifier)
-        .offset { IntOffset(swipeOffset.value.roundToInt(), 0) }
+        .graphicsLayer { translationX = swipeOffset.value }
         .clip(RoundedCornerShape(24.dp))
         .then(gestureModifier),
       shape = RoundedCornerShape(24.dp),
@@ -2492,13 +2484,14 @@ private fun HeroSpotlightCard(
             totalFormatted = totalFormatted,
             remainingSec = remainingSec,
             remainingFormatted = remainingFormatted,
-            pulseScale = pulseScale,
+            pulseScale = { pulseScaleState.value },
             wave1Color = wave1Color,
             wave2Color = wave2Color,
             wave3Color = wave3Color,
             scale = scale,
             nextTrackTitle = nextTrackTitle,
-            onOpenGestureHint = onOpenGestureHint,
+            onPlayPause = onPlayPause,
+            onNext = onNext,
           )
         } else {
           // Clean original portrait mode Audio Pulsing OR Video Spotlight Card
@@ -2583,7 +2576,11 @@ private fun HeroSpotlightCard(
                   Box(
                     modifier = Modifier
                       .size(7.dp)
-                      .scale(pulseScale)
+                      .graphicsLayer {
+                        val s = pulseScaleState.value
+                        scaleX = s
+                        scaleY = s
+                      }
                       .clip(CircleShape)
                       .background(if (isAudio) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary),
                   )
@@ -2707,40 +2704,44 @@ private fun HeroSpotlightCard(
                   )
                   val currentProgress = if (isPlaying) animatedProgress else targetProgress
 
-                  if (audioPulsingProgressStyle == app.video.player.preferences.AudioPulsingProgressStyle.WavyVisualizer) {
-                    OneUi9WaveformVisualizer(
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Box(
                       modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (isLandscapeCard) 34.dp else 24.dp)
-                        .padding(top = 2.dp),
-                      wave1Color = wave1Color,
-                      wave2Color = wave2Color,
-                      wave3Color = wave3Color,
-                      isPlaying = isPlaying,
-                      progress = currentProgress,
-                    )
-                  } else {
-                    Row(
-                      modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .weight(1f)
+                        .height(if (isLandscapeCard) 34.dp else 28.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                      contentAlignment = Alignment.Center,
                     ) {
-                      LinearProgressIndicator(
-                        progress = { currentProgress },
-                        modifier = Modifier
-                          .weight(1f)
-                          .height(4.dp)
-                          .clip(RoundedCornerShape(999.dp)),
-                        color = MaterialTheme.colorScheme.tertiary,
-                        trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+                      HomeAudioSpectrumBars(
+                        isPlaying = isPlaying,
+                        colorStart = Color(0xFFFFE08A),
+                        colorEnd = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.fillMaxSize(),
                       )
-                      Text(
-                        text = "${(currentProgress * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.tertiary,
-                      )
+                    }
+                    Surface(
+                      onClick = onPlayPause,
+                      shape = RoundedCornerShape(12.dp),
+                      color = MaterialTheme.colorScheme.primary,
+                      shadowElevation = 4.dp,
+                      modifier = Modifier.size(36.dp),
+                    ) {
+                      Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        Icon(
+                          imageVector = if (isPlaying) Icons.RoundedFilled.Pause else Icons.RoundedFilled.PlayArrow,
+                          contentDescription = if (isPlaying) "Pause" else "Play",
+                          tint = MaterialTheme.colorScheme.onPrimary,
+                          modifier = Modifier.size(20.dp),
+                        )
+                      }
                     }
                   }
                 }
@@ -2792,13 +2793,14 @@ private fun LandscapeAudioPulsingConcept3(
   totalFormatted: String,
   remainingSec: Long,
   remainingFormatted: String,
-  pulseScale: Float,
+  pulseScale: () -> Float,
   wave1Color: Color,
   wave2Color: Color,
   wave3Color: Color,
   scale: Float = 1.0f,
   nextTrackTitle: String? = null,
-  onOpenGestureHint: () -> Unit = {},
+  onPlayPause: () -> Unit = {},
+  onNext: () -> Unit = {},
 ) {
   val playbackSessionState by PlaybackSession.state.collectAsState()
   val isPaused by PlaybackSession.propBoolean["pause"].collectAsState()
@@ -2825,12 +2827,17 @@ private fun LandscapeAudioPulsingConcept3(
     0f
   }
 
+  val reduceMotion = AppMotion.shouldReduceMotion()
   val animatedProgress by animateFloatAsState(
     targetValue = targetProgress,
-    animationSpec = if (isPlaying) tween(durationMillis = 1000, easing = LinearEasing) else spring(),
+    animationSpec = when {
+      reduceMotion -> snap()
+      isPlaying -> tween(durationMillis = 1000, easing = LinearEasing)
+      else -> spring()
+    },
     label = "audioPulsingConcept3Progress",
   )
-  val currentProgress = if (isPlaying) animatedProgress else targetProgress
+  val currentProgress = if (isPlaying && !reduceMotion) animatedProgress else targetProgress
 
   val elapsedSec = if (isCurrentlyPlayingInSession && livePositionSec != null) {
     livePositionSec!!.toLong().coerceAtLeast(0L)
@@ -2852,37 +2859,33 @@ private fun LandscapeAudioPulsingConcept3(
     }
   }
 
-  // Real-time VU meter spring and bounce physics
-  val vuTransition = rememberInfiniteTransition(label = "vuMeterTransition")
-  val vuLeftAnim by vuTransition.animateFloat(
-    initialValue = 0.22f,
-    targetValue = 0.94f,
-    animationSpec = infiniteRepeatable(
-      animation = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-      repeatMode = RepeatMode.Reverse,
-    ),
-    label = "vuLeftAnim",
-  )
-  val vuRightAnim by vuTransition.animateFloat(
-    initialValue = 0.18f,
-    targetValue = 0.88f,
-    animationSpec = infiniteRepeatable(
-      animation = tween(durationMillis = 440, easing = LinearOutSlowInEasing),
-      repeatMode = RepeatMode.Reverse,
-    ),
-    label = "vuRightAnim",
-  )
-
-  val currentVuLeft by animateFloatAsState(
-    targetValue = if (isPlaying) vuLeftAnim else 0.04f,
-    animationSpec = tween(durationMillis = 180),
-    label = "currentVuLeft",
-  )
-  val currentVuRight by animateFloatAsState(
-    targetValue = if (isPlaying) vuRightAnim else 0.04f,
-    animationSpec = tween(durationMillis = 180),
-    label = "currentVuRight",
-  )
+  val vuLeftState: androidx.compose.runtime.State<Float>
+  val vuRightState: androidx.compose.runtime.State<Float>
+  if (isPlaying && !reduceMotion) {
+    val vuTransition = rememberInfiniteTransition(label = "vuMeterTransition")
+    vuLeftState = vuTransition.animateFloat(
+      initialValue = 0.22f,
+      targetValue = 0.94f,
+      animationSpec = infiniteRepeatable(
+        animation = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        repeatMode = RepeatMode.Reverse,
+      ),
+      label = "vuLeftAnim",
+    )
+    vuRightState = vuTransition.animateFloat(
+      initialValue = 0.18f,
+      targetValue = 0.88f,
+      animationSpec = infiniteRepeatable(
+        animation = tween(durationMillis = 440, easing = LinearOutSlowInEasing),
+        repeatMode = RepeatMode.Reverse,
+      ),
+      label = "vuRightAnim",
+    )
+  } else {
+    val staticLevel = if (isPlaying) 0.55f else 0.04f
+    vuLeftState = remember(staticLevel) { androidx.compose.runtime.mutableFloatStateOf(staticLevel) }
+    vuRightState = remember(staticLevel) { androidx.compose.runtime.mutableFloatStateOf(staticLevel) }
+  }
 
   // Backdrop: Full-bleed blurred thumbnail + Cyberpunk atmospheric gradients
   BentoMediaThumbnail(
@@ -3104,7 +3107,11 @@ private fun LandscapeAudioPulsingConcept3(
               Box(
                 modifier = Modifier
                   .size(7.dp)
-                  .scale(pulseScale)
+                  .graphicsLayer {
+                    val s = pulseScale()
+                    scaleX = s
+                    scaleY = s
+                  }
                   .clip(CircleShape)
                   .background(MaterialTheme.colorScheme.tertiary),
               )
@@ -3205,27 +3212,46 @@ private fun LandscapeAudioPulsingConcept3(
           )
         }
 
-        // Waveform Visualizer Ribbon
-        Box(
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(36.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.Black.copy(alpha = 0.55f))
-            .border(0.8.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-          contentAlignment = Alignment.Center,
+        // Live Animated Spectrum Bars + Quick Play/Pause CTA
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          OneUi9WaveformVisualizer(
+          Box(
             modifier = Modifier
-              .fillMaxWidth()
-              .fillMaxHeight(),
-            wave1Color = wave1Color,
-            wave2Color = wave2Color,
-            wave3Color = wave3Color,
-            isPlaying = isPlaying,
-            progress = currentProgress,
-          )
+              .weight(1f)
+              .height(40.dp)
+              .clip(RoundedCornerShape(12.dp))
+              .background(Color.Black.copy(alpha = 0.42f))
+              .border(0.8.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+              .padding(horizontal = 8.dp, vertical = 5.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            HomeAudioSpectrumBars(
+              isPlaying = isPlaying,
+              colorStart = Color(0xFFFFE08A),
+              colorEnd = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.fillMaxSize(),
+              barCount = 26,
+            )
+          }
+          Surface(
+            onClick = onPlayPause,
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.primary,
+            shadowElevation = 6.dp,
+            modifier = Modifier.size(40.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+              Icon(
+                imageVector = if (isPlaying) Icons.RoundedFilled.Pause else Icons.RoundedFilled.PlayArrow,
+                contentDescription = if (isPlaying) "Pause" else "Play",
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(22.dp),
+              )
+            }
+          }
         }
 
         // Progress Scrubber Bar Row
@@ -3328,24 +3354,25 @@ private fun LandscapeAudioPulsingConcept3(
               // Left Channel Bar
               VuChannelBar(
                 label = "L",
-                level = currentVuLeft,
+                levelState = vuLeftState,
                 accentColor = MaterialTheme.colorScheme.tertiary,
               )
 
               // Right Channel Bar
               VuChannelBar(
                 label = "R",
-                level = currentVuRight,
+                levelState = vuRightState,
                 accentColor = Color(0xFF00E5FF),
               )
             }
           }
 
-          // Upcoming Track Preview Pill
+          // Upcoming Track Preview Pill (tappable to skip!)
           Surface(
+            onClick = onNext,
             shape = RoundedCornerShape(12.dp),
             color = Color.Black.copy(alpha = 0.55f),
-            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.15f)),
+            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.18f)),
             modifier = Modifier.fillMaxWidth(),
           ) {
             Column(
@@ -3382,10 +3409,16 @@ private fun LandscapeAudioPulsingConcept3(
 @Composable
 private fun VuChannelBar(
   label: String,
-  level: Float,
+  levelState: androidx.compose.runtime.State<Float>,
   accentColor: Color,
   modifier: Modifier = Modifier,
 ) {
+  val barBrushNormal = remember(accentColor) {
+    Brush.horizontalGradient(listOf(accentColor.copy(alpha = 0.6f), accentColor, accentColor))
+  }
+  val barBrushPeak = remember(accentColor) {
+    Brush.horizontalGradient(listOf(accentColor.copy(alpha = 0.6f), accentColor, Color(0xFFFF5252)))
+  }
   Row(
     modifier = modifier.fillMaxWidth(),
     verticalAlignment = Alignment.CenterVertically,
@@ -3400,297 +3433,22 @@ private fun VuChannelBar(
       ),
       color = Color.White.copy(alpha = 0.60f),
     )
-    Box(
+    Canvas(
       modifier = Modifier
         .weight(1f)
         .height(5.dp)
         .clip(RoundedCornerShape(999.dp))
         .background(Color.White.copy(alpha = 0.10f)),
     ) {
-      Box(
-        modifier = Modifier
-          .fillMaxWidth(level.coerceIn(0f, 1f))
-          .fillMaxHeight()
-          .clip(RoundedCornerShape(999.dp))
-          .background(
-            Brush.horizontalGradient(
-              listOf(
-                accentColor.copy(alpha = 0.6f),
-                accentColor,
-                if (level > 0.82f) Color(0xFFFF5252) else accentColor,
-              ),
-            ),
-          ),
-      )
-    }
-  }
-}
-
-/**
- * Spotlight Gestures Information Modal Dialog
- * Liquid-glass interactive guide explaining touch gestures for Continue Watching & Audio Pulsing cards.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SpotlightGesturesInfoDialog(
-  initialShowEveryTime: Boolean = false,
-  onDismiss: (showEveryTime: Boolean) -> Unit,
-) {
-  var showEveryTime by remember { mutableStateOf(initialShowEveryTime) }
-
-  BasicAlertDialog(
-    onDismissRequest = { onDismiss(showEveryTime) },
-    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-  ) {
-    Surface(
-      shape = RoundedCornerShape(28.dp),
-      color = MaterialTheme.colorScheme.surfaceContainerHigh,
-      border = BorderStroke(
-        width = 1.dp,
-        brush = Brush.linearGradient(
-          listOf(
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f),
-            Color.Transparent,
-          ),
-        ),
-      ),
-      tonalElevation = 6.dp,
-      modifier = Modifier
-        .fillMaxWidth(0.92f)
-        .widthIn(max = 460.dp)
-        .padding(vertical = 24.dp),
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .verticalScroll(rememberScrollState())
-          .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-      ) {
-        // Dialog Title Row
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Box(
-              modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(
-                  Brush.linearGradient(
-                    listOf(
-                      MaterialTheme.colorScheme.primary,
-                      MaterialTheme.colorScheme.tertiary,
-                    ),
-                  ),
-                ),
-              contentAlignment = Alignment.Center,
-            ) {
-              Text(text = "✨", fontSize = 18.sp)
-            }
-            Column {
-              Text(
-                text = "Spotlight Gestures Guide",
-                style = MaterialTheme.typography.titleMedium.copy(
-                  fontWeight = FontWeight.ExtraBold,
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-              Text(
-                text = "Touch controls for quick playback",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          }
-
-          IconButton(
-            onClick = { onDismiss(showEveryTime) },
-            modifier = Modifier.size(32.dp),
-          ) {
-            Text(
-              text = "✕",
-              style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-
-        // Section 1: Continue Watching (Video Card)
-        Surface(
-          shape = RoundedCornerShape(18.dp),
-          color = MaterialTheme.colorScheme.surfaceContainerLowest,
-          border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                text = "🎬 CONTINUE WATCHING",
-                style = MaterialTheme.typography.labelSmall.copy(
-                  fontWeight = FontWeight.Black,
-                  letterSpacing = 0.8.sp,
-                ),
-                color = MaterialTheme.colorScheme.primary,
-              )
-              Text(
-                text = "Video",
-                style = MaterialTheme.typography.labelSmall.copy(
-                  fontSize = 8.sp,
-                  fontWeight = FontWeight.SemiBold,
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-              )
-            }
-
-            GestureGuideItem(
-              icon = "👆",
-              gestureName = "Single Tap",
-              description = "Resume video from saved position",
-              accentColor = MaterialTheme.colorScheme.primary,
-            )
-
-            GestureGuideItem(
-              icon = "⏳",
-              gestureName = "Long Press",
-              description = "Options menu (Rename, Hide in Secure Folder, Delete)",
-              accentColor = MaterialTheme.colorScheme.primary,
-            )
-          }
-        }
-
-        // Section 2: Audio Pulsing (Music Card)
-        Surface(
-          shape = RoundedCornerShape(18.dp),
-          color = MaterialTheme.colorScheme.surfaceContainerLowest,
-          border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                text = "🎵 AUDIO PULSING",
-                style = MaterialTheme.typography.labelSmall.copy(
-                  fontWeight = FontWeight.Black,
-                  letterSpacing = 0.8.sp,
-                ),
-                color = MaterialTheme.colorScheme.tertiary,
-              )
-              Text(
-                text = "Music",
-                style = MaterialTheme.typography.labelSmall.copy(
-                  fontSize = 8.sp,
-                  fontWeight = FontWeight.SemiBold,
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-              )
-            }
-
-            GestureGuideItem(
-              icon = "👆",
-              gestureName = "Single Tap",
-              description = "Play / Pause background audio",
-              accentColor = MaterialTheme.colorScheme.tertiary,
-            )
-
-            GestureGuideItem(
-              icon = "↔️",
-              gestureName = "Horizontal Swipe",
-              description = "Swipe left for next • Swipe right for previous track",
-              accentColor = MaterialTheme.colorScheme.tertiary,
-            )
-
-            GestureGuideItem(
-              icon = "⏳",
-              gestureName = "Long Press",
-              description = "Open full music player & queue screen",
-              accentColor = MaterialTheme.colorScheme.tertiary,
-            )
-          }
-        }
-
-        // Dismiss Button
-        Button(
-          onClick = { onDismiss(showEveryTime) },
-          shape = RoundedCornerShape(999.dp),
-          colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-          ),
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(46.dp),
-        ) {
-          Text(
-            text = "Got It",
-            style = MaterialTheme.typography.labelLarge.copy(
-              fontWeight = FontWeight.Bold,
-            ),
-          )
-        }
+      val lvl = levelState.value.coerceIn(0f, 1f)
+      val barWidth = size.width * lvl
+      if (barWidth > 0f) {
+        drawRoundRect(
+          brush = if (lvl > 0.82f) barBrushPeak else barBrushNormal,
+          size = androidx.compose.ui.geometry.Size(barWidth, size.height),
+          cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f, size.height / 2f),
+        )
       }
-    }
-  }
-}
-
-@Composable
-private fun GestureGuideItem(
-  icon: String,
-  gestureName: String,
-  description: String,
-  accentColor: Color,
-  modifier: Modifier = Modifier,
-) {
-  Row(
-    modifier = modifier.fillMaxWidth(),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    Surface(
-      shape = RoundedCornerShape(10.dp),
-      color = accentColor.copy(alpha = 0.12f),
-      border = BorderStroke(0.8.dp, accentColor.copy(alpha = 0.30f)),
-      modifier = Modifier.size(34.dp),
-    ) {
-      Box(contentAlignment = Alignment.Center) {
-        Text(text = icon, fontSize = 14.sp)
-      }
-    }
-    Column(modifier = Modifier.weight(1f)) {
-      Text(
-        text = gestureName,
-        style = MaterialTheme.typography.labelMedium.copy(
-          fontWeight = FontWeight.Bold,
-        ),
-        color = MaterialTheme.colorScheme.onSurface,
-      )
-      Text(
-        text = description,
-        style = MaterialTheme.typography.bodySmall.copy(
-          fontSize = 11.sp,
-        ),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
     }
   }
 }
@@ -4242,12 +4000,17 @@ private fun BentoMediaThumbnail(
     }
   }
 
+  val reduceThumbMotion = AppMotion.shouldReduceMotion()
   Box(
     modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest),
     contentAlignment = Alignment.Center,
   ) {
-    if (thumbnail != null) {
-      val bmp = thumbnail!!
+    Crossfade(
+      targetState = thumbnail,
+      animationSpec = tween(durationMillis = if (reduceThumbMotion) 0 else 220),
+      label = "bento_media_thumbnail_fade",
+    ) { bmp ->
+    if (bmp != null) {
       val targetAspect = if (video.isAudio) (164f / 186f) else 16f / 9f
       val bmpAspect = bmp.width.toFloat() / bmp.height.toFloat()
       val aspectMismatch = kotlin.math.abs(bmpAspect - targetAspect) > 0.20f || (!video.isAudio && bmp.height > bmp.width * 1.05f)
@@ -4293,6 +4056,7 @@ private fun BentoMediaThumbnail(
           tint = if (video.isAudio) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
         )
       }
+    }
     }
 
     // Play button specular overlay (can be hidden, e.g. for audio pulsing)

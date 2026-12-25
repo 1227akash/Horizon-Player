@@ -13,6 +13,7 @@ package app.video.player.ui.preferences
 
 import app.video.player.ui.theme.wallpaperAwareBackgroundColor
 import android.app.Application
+import app.video.player.ui.components.AppTooltipIconButton
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
@@ -289,24 +290,11 @@ object FoldersPreferencesScreen : Screen {
     val mediaGroupOffset = if (BuildConfig.SCOPED_STORAGE_ONLY) 1 else 0
     val mediaGroupSize = mediaGroupOffset + HIDDEN_SCAN_ROW_COUNT + SCAN_FILTER_ROW_COUNT
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
-        BrowserTopBar(
+        SettingsTopAppBar(
           title = stringResource(R.string.pref_folders_title),
-          colors = TopAppBarDefaults.topAppBarColors(),
-          forceHeadlineSmall = true,
-          // This page is not a selection editor; the blacklist editor owns selection state.
-          isInSelectionMode = false,
-          selectedCount = 0,
-          totalCount = 0,
-          onCancelSelection = {},
-          onBackClick = if (LocalShowSettingsBackArrow.current) {
-            { backstack.popSafely() }
-          } else {
-            null
-          },
+          onBack = { backstack.popSafely() },
         )
       },
     ) { padding ->
@@ -314,7 +302,7 @@ object FoldersPreferencesScreen : Screen {
         LazyColumn(
           state = settingsListState,
           modifier = Modifier.fillMaxSize().padding(padding).then(settingsHighlight),
-          contentPadding = PaddingValues(bottom = 24.dp),
+          contentPadding = PaddingValues(bottom = 96.dp),
         ) {
           item(key = "media-settings") {
             Column {
@@ -401,7 +389,8 @@ object FoldersPreferencesScreen : Screen {
               .fillMaxWidth()
               .settingsSearchTarget(R.string.pref_all_media_video_cutout_title),
             shape = rememberConnectedShape(mediaGroupSize - 1, mediaGroupSize, ConnectedLayout.Vertical),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            colors = CardDefaults.cardColors(containerColor = settingsFrostedCardColor()),
+            border = settingsFrostedCardBorder(),
           ) {
             Column(
               modifier = Modifier
@@ -661,42 +650,44 @@ object FolderBlacklistScreen : Screen {
 
     BackHandler(enabled = selectionState.isInSelectionMode) { selectionState = selectionState.clear() }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
-        BrowserTopBar(
-          title = stringResource(R.string.pref_blacklist_title),
-          colors = TopAppBarDefaults.topAppBarColors(),
-          forceHeadlineSmall = true,
-          isInSelectionMode = selectionState.isInSelectionMode,
-          selectedCount = selectionState.selectedCount,
-          totalCount = allBlacklistedFolders.size,
-          onCancelSelection = { selectionState = selectionState.clear() },
-          onBackClick = {
-            if (selectionState.isInSelectionMode) selectionState = selectionState.clear()
-            else backstack.popSafely()
-          },
-          onDeleteClick = {
-            preferences.removeBlacklistedFolders(selectionState.selectedIds)
-            selectionState = selectionState.clear()
-          },
-          onSelectAll = { selectionState = selectionState.selectAll(allBlacklistedFolders) },
-          onInvertSelection = { selectionState = selectionState.invertSelection(allBlacklistedFolders) },
-          onDeselectAll = { selectionState = selectionState.clear() },
-          additionalActions = {
-            if (!selectionState.isInSelectionMode && allBlacklistedFolders.isNotEmpty()) {
-              BrowserTopBarActionButton(
-                icon = Icons.RoundedFilled.Clear,
-                contentDescription = stringResource(R.string.pref_folders_clear_all),
-                onClick = { showClearAllDialog = true },
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.settingsSearchTarget(R.string.pref_folders_clear_all),
-              )
-            }
-          },
-          useRemoveIcon = true,
-        )
+        if (!selectionState.isInSelectionMode) {
+          SettingsTopAppBar(
+            title = stringResource(R.string.pref_blacklist_title),
+            onBack = { backstack.popSafely() },
+            actions = {
+              if (allBlacklistedFolders.isNotEmpty()) {
+                BrowserTopBarActionButton(
+                  icon = Icons.RoundedFilled.Clear,
+                  contentDescription = stringResource(R.string.pref_folders_clear_all),
+                  onClick = { showClearAllDialog = true },
+                  tint = MaterialTheme.colorScheme.error,
+                  modifier = Modifier.settingsSearchTarget(R.string.pref_folders_clear_all),
+                )
+              }
+            },
+          )
+        } else {
+          BrowserTopBar(
+            title = stringResource(R.string.pref_blacklist_title),
+            colors = settingsTopBarColors(),
+            forceHeadlineSmall = true,
+            isInSelectionMode = true,
+            selectedCount = selectionState.selectedCount,
+            totalCount = allBlacklistedFolders.size,
+            onCancelSelection = { selectionState = selectionState.clear() },
+            onBackClick = { selectionState = selectionState.clear() },
+            onDeleteClick = {
+              preferences.removeBlacklistedFolders(selectionState.selectedIds)
+              selectionState = selectionState.clear()
+            },
+            onSelectAll = { selectionState = selectionState.selectAll(allBlacklistedFolders) },
+            onInvertSelection = { selectionState = selectionState.invertSelection(allBlacklistedFolders) },
+            onDeselectAll = { selectionState = selectionState.clear() },
+            useRemoveIcon = true,
+          )
+        }
       },
       bottomBar = {
         if (!selectionState.isInSelectionMode) {
@@ -807,19 +798,11 @@ object FolderWhitelistScreen : Screen {
       }
     }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
-        BrowserTopBar(
+        SettingsTopAppBar(
           title = stringResource(R.string.pref_whitelist_title),
-          colors = TopAppBarDefaults.topAppBarColors(),
-          forceHeadlineSmall = true,
-          isInSelectionMode = false,
-          selectedCount = 0,
-          totalCount = 0,
-          onCancelSelection = {},
-          onBackClick = { backstack.popSafely() },
+          onBack = { backstack.popSafely() },
         )
       },
       bottomBar = {
@@ -946,7 +929,8 @@ private fun WhitelistedFolderItem(
   Card(
     modifier = Modifier.fillMaxWidth(),
     shape = shape,
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    colors = CardDefaults.cardColors(containerColor = settingsFrostedCardColor()),
+    border = settingsFrostedCardBorder(),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
@@ -973,7 +957,9 @@ private fun WhitelistedFolderItem(
           overflow = TextOverflow.Ellipsis,
         )
       }
-      IconButton(
+      AppTooltipIconButton(
+        tooltipTitle = stringResource(R.string.delete),
+        tooltipDescription = "Remove folder from list",
         onClick = onRemove,
         modifier = Modifier.tvFocusHighlight(CircleShape, focusedScale = 1.06f),
       ) {
@@ -993,13 +979,14 @@ private fun FolderRowIcon(
   icon: app.video.player.ui.icons.AppIcon,
   tinted: Boolean,
 ) {
+  val isAndroid17 = isAndroid17SettingsStyle()
   Surface(
-    shape = MaterialTheme.shapes.large,
+    shape = if (isAndroid17) CircleShape else MaterialTheme.shapes.large,
     color = if (tinted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
     contentColor = if (tinted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
   ) {
-    Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-      Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
+    Box(modifier = Modifier.size(if (isAndroid17) 38.dp else 40.dp), contentAlignment = Alignment.Center) {
+      Icon(icon, contentDescription = null, modifier = Modifier.size(if (isAndroid17) 20.dp else 22.dp))
     }
   }
 }
@@ -1016,7 +1003,8 @@ private fun PlayStoreHiddenFolderCard(
 ) {
   Card(
     modifier = Modifier.fillMaxWidth(),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    colors = CardDefaults.cardColors(containerColor = settingsFrostedCardColor()),
+    border = settingsFrostedCardBorder(),
     shape = shape,
   ) {
     Column(
@@ -1097,7 +1085,8 @@ private fun PlayStoreLockedFoldersSection(
         onClick = { expanded = !expanded },
         modifier = Modifier.fillMaxWidth(),
         shape = rememberConnectedShape(visible.size, rowCount, ConnectedLayout.Vertical),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        colors = CardDefaults.cardColors(containerColor = settingsFrostedCardColor()),
+        border = settingsFrostedCardBorder(),
       ) {
         Text(
           text = if (expanded) stringResource(R.string.generic_collapse)
@@ -1111,7 +1100,8 @@ private fun PlayStoreLockedFoldersSection(
     Card(
       modifier = Modifier.fillMaxWidth(),
       shape = rememberConnectedShape(rowCount - 1, rowCount, ConnectedLayout.Vertical),
-      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+      colors = CardDefaults.cardColors(containerColor = settingsFrostedCardColor()),
+      border = settingsFrostedCardBorder(),
     ) {
       Row(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
@@ -1133,7 +1123,11 @@ private fun PlayStoreLockedFoldersSection(
             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
           }
         } else {
-          IconButton(onClick = onRefresh) {
+          AppTooltipIconButton(
+            tooltipTitle = stringResource(R.string.pref_playstore_hidden_refresh),
+            tooltipDescription = "Rescan storage for protected hidden folders",
+            onClick = onRefresh,
+          ) {
             Icon(
               Icons.RoundedFilled.Refresh,
               contentDescription = stringResource(R.string.pref_playstore_hidden_refresh),
@@ -1160,7 +1154,8 @@ private fun PlayStoreLockedFolderRow(
   Card(
     modifier = Modifier.fillMaxWidth(),
     shape = shape,
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    colors = CardDefaults.cardColors(containerColor = settingsFrostedCardColor()),
+    border = settingsFrostedCardBorder(),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1225,7 +1220,11 @@ private fun PlayStoreGrantedFolderRow(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
-      IconButton(onClick = onRemove) {
+      AppTooltipIconButton(
+        tooltipTitle = stringResource(R.string.pref_playstore_hidden_remove),
+        tooltipDescription = "Revoke folder access permission",
+        onClick = onRemove,
+      ) {
         Icon(Icons.RoundedFilled.Close, contentDescription = stringResource(R.string.pref_playstore_hidden_remove))
       }
     }
@@ -1316,7 +1315,8 @@ private fun CompactHiddenScanOption(
   Card(
     modifier = Modifier.fillMaxWidth(),
     shape = shape,
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    colors = CardDefaults.cardColors(containerColor = settingsFrostedCardColor()),
+    border = settingsFrostedCardBorder(),
   ) {
     Row(
       modifier = Modifier
@@ -1388,7 +1388,8 @@ private fun HiddenScanSettingsCard(
     Card(
       modifier = Modifier.fillMaxWidth(),
       shape = shape,
-      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+      colors = CardDefaults.cardColors(containerColor = settingsFrostedCardColor()),
+      border = settingsFrostedCardBorder(),
     ) {
       Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
       Row(
@@ -1459,7 +1460,8 @@ private fun HiddenScanSettingsCard(
     Card(
       modifier = Modifier.fillMaxWidth(),
       shape = rememberConnectedShape(offset + 3, groupSize, ConnectedLayout.Vertical),
-      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+      colors = CardDefaults.cardColors(containerColor = settingsFrostedCardColor()),
+      border = settingsFrostedCardBorder(),
     ) {
       LazyRow(
         state = markerListState,
@@ -1474,9 +1476,11 @@ private fun HiddenScanSettingsCard(
             onClick = { onIndividualMarkerChanged(marker, marker in ignoredMarkers) },
             label = { Text(marker, maxLines = 1) },
             trailingIcon = {
-              IconButton(
-                modifier = Modifier.size(24.dp),
+              AppTooltipIconButton(
+                tooltipTitle = stringResource(R.string.pref_folders_remove_marker, marker),
+                tooltipDescription = "Remove folder exclusion marker",
                 onClick = { onMarkerNamesChanged(markerNames - marker) },
+                modifier = Modifier.size(24.dp),
               ) {
                 Icon(
                   Icons.RoundedFilled.Close,
@@ -1492,7 +1496,9 @@ private fun HiddenScanSettingsCard(
           )
         }
         item(key = "add-marker") {
-          IconButton(
+          AppTooltipIconButton(
+            tooltipTitle = stringResource(R.string.pref_folders_add_marker),
+            tooltipDescription = "Add new marker filename to ignore folders",
             onClick = {
               markerInput = ""
               showAddMarkerDialog = true
@@ -1576,9 +1582,7 @@ private fun BlacklistedFolderItem(
   onClick: () -> Unit,
 ) {
   val selectionColor by animateColorAsState(
-    targetValue =
-      if (isSelected) MaterialTheme.colorScheme.primaryContainer
-      else MaterialTheme.colorScheme.surfaceContainerLow,
+    targetValue = settingsFrostedCardColor(selected = isSelected),
     animationSpec = AppMotion.spatial(AppMotion.Effect.Color, snap()),
     label = "hiddenFolderSelected",
   )
@@ -1586,6 +1590,7 @@ private fun BlacklistedFolderItem(
     modifier = Modifier.fillMaxWidth(),
     shape = shape,
     colors = CardDefaults.cardColors(containerColor = selectionColor),
+    border = settingsFrostedCardBorder(),
   ) {
     Row(
       modifier =
@@ -1632,7 +1637,9 @@ private fun BlacklistedFolderItem(
         }
       }
       if (!isInSelectionMode) {
-        IconButton(
+        AppTooltipIconButton(
+          tooltipTitle = stringResource(R.string.delete),
+          tooltipDescription = "Remove folder from blacklist",
           onClick = onRemove,
           modifier = Modifier.tvFocusHighlight(CircleShape, focusedScale = 1.06f),
         ) {
@@ -1694,7 +1701,11 @@ private fun AddFolderDialog(
     actions = {
       if (!isLoading && availableFolders.isNotEmpty()) {
         Box {
-          IconButton(onClick = { showDropdown = true }) {
+          AppTooltipIconButton(
+            tooltipTitle = stringResource(R.string.selection_options),
+            tooltipDescription = "Open Select All, Invert, or Deselect options",
+            onClick = { showDropdown = true },
+          ) {
             Icon(
               Icons.RoundedFilled.MoreVert,
               contentDescription = stringResource(R.string.selection_options),

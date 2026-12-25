@@ -44,6 +44,7 @@ class SubtitlesPreferences(
   val borderColor = preferenceStore.getInt("sub_color_border", Color.Black.toArgb())
   val borderStyle = preferenceStore.getEnum("sub_border_style", SubtitlesBorderStyle.OutlineAndShadow)
   val shadowOffset = preferenceStore.getInt("sub_shadow_offset", 0)
+  val lineSpacing = preferenceStore.getInt("sub_line_spacing", -8)
   val backgroundColor = preferenceStore.getInt("sub_color_bg", Color.Transparent.toArgb())
   val shadowColor = preferenceStore.getInt("sub_color_shadow", Color.Black.toArgb())
 
@@ -69,6 +70,7 @@ class SubtitlesPreferences(
   val subtitleHubSources = preferenceStore.getStringSet("subtitle_hub_sources", HorizonPlayerSubtitleHubSources.DEFAULT)
   val betaSeriesApiKey = preferenceStore.getString("betaseries_api_key", "")
   val jimakuApiKey = preferenceStore.getString("jimaku_api_key", "")
+  val openSubtitlesApiKey = preferenceStore.getString("opensubtitles_api_key", "")
   val subDlApiKey = preferenceStore.getString("subdl_api_key", "")
   val subSourceApiKey = preferenceStore.getString("subsource_api_key", "")
   val subsRoApiKey = preferenceStore.getString("subs_ro_api_key", "")

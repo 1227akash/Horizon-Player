@@ -9,6 +9,8 @@
 
 package app.video.player.ui.browser.networkstreaming
 
+import app.video.player.ui.components.AppTooltipIconButton
+
 import android.content.Context
 import app.video.player.ui.utils.NavigationBackHandler as BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -94,6 +96,9 @@ import app.video.player.repository.wyzie.WyzieSearchRepository
 import app.video.player.utils.media.MediaInfoParser
 import app.video.player.ui.browser.cards.NetworkConnectionCard
 import app.video.player.ui.browser.components.BrowserTopBar
+import app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding
+import app.video.player.ui.browser.components.ProvideBrowserTopBarBackdrop
+import app.video.player.ui.browser.components.withoutTop
 import app.video.player.ui.browser.dialogs.AddConnectionSheet
 import app.video.player.ui.browser.dialogs.EditConnectionSheet
 import app.video.player.ui.browser.dialogs.RenameDialog
@@ -175,7 +180,30 @@ object NetworkStreamingScreen : Screen {
             if (extractedPlaylist != null) {
               YtdlpManager.playPlaylist(context, extractedPlaylist, "network_stream")
             } else {
-              MediaUtils.playFile(playableSource, context, "network_stream", title = resolvedTitle)
+              val streamHeaders =
+                if (playableSource != url.trim() &&
+                  (playableSource.startsWith("http://", ignoreCase = true) ||
+                    playableSource.startsWith("https://", ignoreCase = true))
+                ) {
+                  buildMap<String, String> {
+                    put(
+                      "User-Agent",
+                      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                    )
+                    if (url.trim().startsWith("http", ignoreCase = true)) {
+                      put("Referer", url.trim())
+                    }
+                  }
+                } else {
+                  null
+                }
+              MediaUtils.playFile(
+                playableSource,
+                context,
+                "network_stream",
+                title = resolvedTitle,
+                headers = streamHeaders,
+              )
             }
           } finally {
             linkPlaybackJob = null
@@ -244,15 +272,9 @@ object NetworkStreamingScreen : Screen {
       searchQuery = ""
     }
 
-    val headerContainerColor =
-      if (app.video.player.ui.theme.LocalAppWallpaperActive.current) {
-        Color.Transparent
-      } else if (MaterialTheme.colorScheme.background == Color.Black) {
-        Color.Black
-      } else {
-        MaterialTheme.colorScheme.surfaceContainer
-      }
+    val headerContainerColor = Color.Transparent
 
+    ProvideBrowserTopBarBackdrop { topBarSourceModifier ->
     Scaffold(
       containerColor = app.video.player.ui.theme.wallpaperAwareBackgroundColor(),
       modifier = Modifier.fillMaxSize(),
@@ -283,7 +305,9 @@ object NetworkStreamingScreen : Screen {
                 )
               },
               trailingIcon = {
-                IconButton(
+                AppTooltipIconButton(
+                  tooltipTitle = stringResource(R.string.generic_cancel),
+                  tooltipDescription = "Close network search",
                   onClick = {
                     isSearching = false
                     searchQuery = ""
@@ -335,11 +359,15 @@ object NetworkStreamingScreen : Screen {
       },
       floatingActionButton = {},
     ) { padding ->
+      androidx.compose.runtime.CompositionLocalProvider(
+        LocalBrowserTopBarContentPadding provides padding.calculateTopPadding(),
+      ) {
       Box(
         modifier =
           Modifier
             .fillMaxSize()
-            .padding(padding),
+            .then(topBarSourceModifier)
+            .padding(padding.withoutTop()),
       ) {
         LocalNetworkContent(
           connections = filteredConnections,
@@ -480,6 +508,8 @@ object NetworkStreamingScreen : Screen {
           itemType = "stream",
         )
       }
+      }
+    }
     }
   }
 }
@@ -506,9 +536,10 @@ private fun LocalNetworkContent(
 ) {
   val navBarHeight = app.video.player.ui.browser.LocalNavigationBarHeight.current
   val bottomOverlayClearance = maxOf(navBarHeight, app.video.player.ui.browser.NavigationBarState.miniPlayerClearance)
+  val topBarPadding = LocalBrowserTopBarContentPadding.current
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
-    contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = bottomOverlayClearance + 16.dp),
+    contentPadding = PaddingValues(start = 16.dp, top = topBarPadding + 12.dp, end = 16.dp, bottom = bottomOverlayClearance + 16.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
     // 1. Stream Link Section (URL input & recent streams)
@@ -689,7 +720,12 @@ private fun StreamLinkSection(
             Row(
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              IconButton(onClick = { pasteFromClipboard() }, enabled = !isPreparing) {
+              AppTooltipIconButton(
+                tooltipTitle = stringResource(R.string.ui_paste_stream_url),
+                tooltipDescription = "Paste stream or magnet URL from clipboard",
+                onClick = { pasteFromClipboard() },
+                enabled = !isPreparing,
+              ) {
                 Icon(
                   imageVector = Icons.RoundedFilled.ContentPaste,
                   contentDescription = stringResource(R.string.ui_paste_stream_url),
@@ -697,7 +733,12 @@ private fun StreamLinkSection(
                 )
               }
               if (linkUrl.isNotBlank()) {
-                IconButton(onClick = { linkUrl = "" }, enabled = !isPreparing) {
+                AppTooltipIconButton(
+                  tooltipTitle = stringResource(R.string.ui_clear_stream_url),
+                  tooltipDescription = "Clear stream URL field",
+                  onClick = { linkUrl = "" },
+                  enabled = !isPreparing,
+                ) {
                   Icon(
                     imageVector = Icons.RoundedFilled.Close,
                     contentDescription = stringResource(R.string.ui_clear_stream_url),
@@ -962,7 +1003,9 @@ private fun StreamLinkSection(
                   overflow = TextOverflow.Ellipsis,
                 )
               }
-              IconButton(
+              AppTooltipIconButton(
+                tooltipTitle = stringResource(R.string.rename),
+                tooltipDescription = "Rename recent stream entry",
                 onClick = { onRenameRecent(entry) },
                 modifier = Modifier.size(32.dp),
               ) {
@@ -973,7 +1016,9 @@ private fun StreamLinkSection(
                   modifier = Modifier.size(18.dp),
                 )
               }
-              IconButton(
+              AppTooltipIconButton(
+                tooltipTitle = stringResource(R.string.delete),
+                tooltipDescription = "Remove recent stream entry",
                 onClick = { onDeleteRecent(entry.stableKey) },
                 modifier = Modifier.size(32.dp),
               ) {
@@ -984,7 +1029,9 @@ private fun StreamLinkSection(
                   modifier = Modifier.size(16.dp),
                 )
               }
-              IconButton(
+              AppTooltipIconButton(
+                tooltipTitle = stringResource(R.string.ui_play),
+                tooltipDescription = "Play stream URL",
                 onClick = { onPlayRecent(entry) },
                 modifier = Modifier.size(32.dp),
               ) {

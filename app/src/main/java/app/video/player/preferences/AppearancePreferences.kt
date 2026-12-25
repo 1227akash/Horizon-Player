@@ -70,17 +70,13 @@ class AppearancePreferences(
   val customTheme = preferenceStore.getString("custom_theme", "")
   val selectedCustomThemeName = preferenceStore.getString("selected_custom_theme_name", "")
   val customWallpaperUri = preferenceStore.getString(CUSTOM_WALLPAPER_URI_KEY, "")
-  val customWallpaperZoom = preferenceStore.getFloat("custom_wallpaper_zoom", 1f)
-  val customWallpaperOffsetX = preferenceStore.getFloat("custom_wallpaper_offset_x", 0f)
-  val customWallpaperOffsetY = preferenceStore.getFloat("custom_wallpaper_offset_y", 0f)
   val customWallpaperScaleMode = preferenceStore.getEnum("custom_wallpaper_scale_mode", WallpaperScaleMode.Fill)
   val customWallpaperBlur = preferenceStore.getFloat("custom_wallpaper_blur", 0f)
   val customWallpaperAlpha = preferenceStore.getFloat("custom_wallpaper_alpha", 1f)
-  val customWallpaperUseColors = preferenceStore.getBoolean("custom_wallpaper_use_colors", false)
   val amoledMode = preferenceStore.getBoolean("amoled_mode", true)
   // Opt-in: glass records the screen behind it every frame and moves player video to a TextureView.
   val liquidGlassEnabled =
-    preferenceStore.getBoolean("liquid_glass_enabled", false)
+    preferenceStore.getBoolean("liquid_glass_enabled", true)
   val liquidGlassInHdr = preferenceStore.getBoolean("liquid_glass_in_hdr", false)
   val liquidGlassOpacity = preferenceStore.getFloat("liquid_glass_opacity", 1f)
   val liquidGlassBlur = preferenceStore.getFloat("liquid_glass_blur", 1f)
@@ -97,7 +93,11 @@ class AppearancePreferences(
   val liquidGlassHighlightWidth = preferenceStore.getFloat("liquid_glass_highlight_width", 1f)
   val liquidGlassHighlightBlur = preferenceStore.getFloat("liquid_glass_highlight_blur", 1f)
   val navigationBarGlow = preferenceStore.getBoolean("navigation_bar_glow", true)
-  val hideNavigationBarLabels = preferenceStore.getBoolean("hide_navigation_bar_labels", true)
+  val bottomNavigationBarStyle =
+    preferenceStore.getEnum("bottom_navigation_bar_style", BottomNavigationBarStyle.FullDocked)
+  val settingsScreenStyle =
+    preferenceStore.getEnum("settings_screen_style", SettingsScreenStyle.Android17Blur)
+  val hideNavigationBarLabels = preferenceStore.getBoolean("hide_navigation_bar_labels", false)
   val shrinkNavigationBarOnScroll = preferenceStore.getBoolean("shrink_navigation_bar_on_scroll", false)
   val progressiveNavigationBlur = preferenceStore.getBoolean("progressive_navigation_blur", !DevicePerformance.isLowEnd)
   val useSystemFont = preferenceStore.getBoolean("use_system_font", true)
@@ -115,8 +115,9 @@ class AppearancePreferences(
   val showUnplayedOldVideoLabel = preferenceStore.getBoolean("show_unplayed_old_video_label", true)
   val unplayedOldVideoDays = preferenceStore.getInt("unplayed_old_video_days", 7)
   val hideScrollbar = preferenceStore.getBoolean("hide_scrollbar", true)
-  val seekbarStyle = preferenceStore.getEnum("seekbar_style", SeekbarStyle.CyberLaser)
+  val seekbarStyle = preferenceStore.getEnum("seekbar_style", SeekbarStyle.Thick)
   val audioSeekbarStyle = preferenceStore.getEnum("audio_seekbar_style", SeekbarStyle.CyberLaser)
+  val showContinueWatchingBadges = preferenceStore.getBoolean("show_continue_watching_badges", false)
   val volumeAndBrightnessHudStyle =
     preferenceStore.getEnum("volume_and_brightness_hud_style", VolumeAndBrightnessHudStyle.DynamicIsland)
   val portraitSeekbarPlacement =
@@ -132,32 +133,29 @@ class AppearancePreferences(
   val playerButtonsBackgroundOpacity = preferenceStore.getFloat("player_buttons_background_opacity", 0.55f)
   val showProfileTab = preferenceStore.getBoolean("show_profile_tab", false)
   val showNetworkTab = preferenceStore.getBoolean("show_network_tab", true)
+  val showYouTubeTab = preferenceStore.getBoolean("show_youtube_tab", true)
   val profileName = preferenceStore.getString("profile_name", "")
   val profileImagePath = preferenceStore.getString("profile_image_path", "")
-  val showJellyfinTab = preferenceStore.getBoolean("show_jellyfin_tab", false)
   /** Persistent visual order of bottom navigation tabs. Home remains the root destination. */
   val bottomNavigationOrder = preferenceStore.getObject(
     key = "bottom_navigation_tab_order",
-    defaultValue = listOf("HOME", "NETWORK"),
+    defaultValue = listOf("HOME", "MOVIES", "MUSIC", "NETWORK", "YOUTUBE"),
     serializer = { order -> order.joinToString(",") },
     deserializer = { stored ->
-      val defaults = listOf("HOME", "NETWORK")
+      val defaults = listOf("HOME", "MOVIES", "MUSIC", "NETWORK", "YOUTUBE")
       val parsed = stored.split(",").map(String::trim).filter { it in defaults }.distinct()
       listOf("HOME") + parsed.filterNot { it == "HOME" } + defaults.drop(1).filterNot { it in parsed }
     },
   )
-  val showQuickPlayFab = preferenceStore.getBoolean("show_quick_play_fab", true)
+  val showQuickPlayFab = preferenceStore.getBoolean("show_quick_play_fab", false)
+  val enabledBottomNavTabs = preferenceStore.getStringSet(
+    "enabled_bottom_nav_tabs",
+    setOf("HOME", "MOVIES", "MUSIC", "NETWORK"),
+  )
   val quickPlayFabDirect = preferenceStore.getBoolean("quick_play_fab_direct", false)
 
-  // Background animation (see ui/background)
-  val backgroundType = preferenceStore.getEnum("background_type", BackgroundType.NONE)
-  val backgroundParallax = preferenceStore.getBoolean("background_parallax", true)
-  val backgroundOverWallpaper = preferenceStore.getBoolean("background_over_wallpaper", true)
   // Seasonal backdrops animate behind every screen; TV boxes start without them.
   val seasonalThemes = preferenceStore.getBoolean("seasonal_themes", !television)
-  val randomBackgroundInterval = preferenceStore.getEnum("random_background_interval", RandomInterval.EACH_LAUNCH)
-  val lastRandomBackground = preferenceStore.getString("last_random_background", "")
-  val lastRandomBackgroundDay = preferenceStore.getLong("last_random_background_day", 0L)
 
   fun resetLiquidGlassOptions() {
     listOf<Preference<*>>(
@@ -177,7 +175,7 @@ class AppearancePreferences(
   val topRightControls =
     preferenceStore.getString(
       "top_right_controls",
-      "",
+      "AUDIO_MODE,VIDEO_QUALITY",
     )
 
   val bottomRightControls =
@@ -228,6 +226,53 @@ class AppearancePreferences(
       }.filter { it != PlayerButton.NONE }
       .filter { usedButtons.add(it) }
       .toList()
+}
+
+enum class BottomNavigationBarStyle(
+  @StringRes val titleRes: Int,
+  @StringRes val summaryRes: Int,
+) {
+  FloatingLiquidGlass(
+    R.string.pref_nav_bar_style_floating_glass_title,
+    R.string.pref_nav_bar_style_floating_glass_summary,
+  ),
+  FloatingGlow(
+    R.string.pref_nav_bar_style_floating_glow_title,
+    R.string.pref_nav_bar_style_floating_glow_summary,
+  ),
+  FullDocked(
+    R.string.pref_nav_bar_style_full_title,
+    R.string.pref_nav_bar_style_full_summary,
+  ),
+  FullDockedClean(
+    R.string.pref_nav_bar_style_full_clean_title,
+    R.string.pref_nav_bar_style_full_clean_summary,
+  );
+
+  val isFullDockedBar: Boolean
+    get() = this == FullDocked || this == FullDockedClean
+}
+
+enum class SettingsScreenStyle(
+  @StringRes val titleRes: Int,
+  @StringRes val summaryRes: Int,
+) {
+  AuroraBento(
+    R.string.pref_settings_style_aurora_title,
+    R.string.pref_settings_style_aurora_summary,
+  ),
+  ExpressivePills(
+    R.string.pref_settings_style_expressive_pills_title,
+    R.string.pref_settings_style_expressive_pills_summary,
+  ),
+  MatteExpressive(
+    R.string.pref_settings_style_matte_title,
+    R.string.pref_settings_style_matte_summary,
+  ),
+  Android17Blur(
+    R.string.pref_settings_style_android17_title,
+    R.string.pref_settings_style_android17_summary,
+  ),
 }
 
 enum class SeekbarPlacement {

@@ -15,6 +15,7 @@ import kotlin.math.roundToInt
 
 import android.content.res.Configuration
 import android.text.format.DateUtils
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -67,13 +68,11 @@ import androidx.compose.ui.unit.dp
 import app.video.player.presentation.components.AppAlertDialog
 import androidx.compose.ui.window.DialogProperties
 import app.video.player.R
-import app.video.player.domain.anime4k.Anime4KManager
 import app.video.player.preferences.AdvancedPreferences
 import app.video.player.preferences.preference.collectAsState
 import app.video.player.presentation.components.PlayerSheet
 import app.video.player.ui.icons.Icon
 import app.video.player.ui.icons.Icons
-import app.video.player.ui.player.anime4k.Anime4KUiState
 import app.video.player.ui.theme.spacing
 import org.koin.compose.koinInject
 
@@ -86,12 +85,10 @@ fun MoreSheet(
   onEnterFiltersPanel: () -> Unit,
   onEnterLuaScriptsPanel: (() -> Unit)? = null,
   onEnterEqualizerSheet: (() -> Unit)? = null,
+  onEnterChaptersSheet: (() -> Unit)? = null,
   onEnterSettingsPanel: (() -> Unit)? = null,
-  anime4KUiState: Anime4KUiState,
-  onAnime4KModeSelected: (Anime4KManager.Mode) -> Unit,
   filtersEnabled: Boolean = true,
   equalizerEnabled: Boolean = true,
-  anime4KEnabled: Boolean = true,
   fadeOutEnabled: Boolean = true,
   onToggleFadeOut: (Boolean) -> Unit = {},
   fadeOutDurationSeconds: Int = 10,
@@ -99,6 +96,14 @@ fun MoreSheet(
   onCancelTimer: () -> Unit = { onStartTimer(0, false) },
   onExtendTimer: (Int) -> Unit = {},
   remainingTrackSeconds: Int = 0,
+  onOpenCastDialog: (() -> Unit)? = null,
+  isCasting: Boolean = false,
+  clearVoiceEnabled: Boolean = false,
+  onToggleClearVoice: ((Boolean) -> Unit)? = null,
+  nightWarmTintEnabled: Boolean = false,
+  onToggleNightWarmTint: ((Boolean) -> Unit)? = null,
+  dimOnLongPauseEnabled: Boolean = false,
+  onToggleDimOnLongPause: ((Boolean) -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val advancedPreferences = koinInject<AdvancedPreferences>()
@@ -113,6 +118,13 @@ fun MoreSheet(
       modifier =
         Modifier
           .fillMaxWidth()
+          .animateContentSize(
+            if (app.video.player.ui.theme.AppMotion.playerReducedMotion()) {
+              androidx.compose.animation.core.snap()
+            } else {
+              app.video.player.ui.theme.AppMotion.IntSizeSpring
+            },
+          )
           .verticalScroll(rememberScrollState())
           .padding(horizontal = 20.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -175,6 +187,22 @@ fun MoreSheet(
               }
             }
           }
+          if (onEnterChaptersSheet != null) {
+            TextButton(onClick = onEnterChaptersSheet) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
+              ) {
+                Icon(
+                  imageVector = Icons.RoundedFilled.Bookmarks,
+                  contentDescription = stringResource(id = R.string.audiobook_chapters),
+                )
+                if (showActionLabels) {
+                  Text(text = stringResource(id = R.string.audiobook_chapters))
+                }
+              }
+            }
+          }
           if (onEnterEqualizerSheet != null) {
             TextButton(onClick = onEnterEqualizerSheet, enabled = equalizerEnabled) {
               Row(
@@ -219,6 +247,63 @@ fun MoreSheet(
               }
             }
           }
+        }
+      }
+      if (onToggleClearVoice != null) {
+        FilterChip(
+          selected = clearVoiceEnabled,
+          enabled = equalizerEnabled,
+          onClick = { onToggleClearVoice(!clearVoiceEnabled) },
+          label = {
+            Text(
+              if (clearVoiceEnabled) {
+                "Clear Voice (Dialogue Focus): ON"
+              } else {
+                "Clear Voice (Dialogue Focus)"
+              },
+            )
+          },
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+      if (onToggleNightWarmTint != null) {
+        FilterChip(
+          selected = nightWarmTintEnabled,
+          onClick = { onToggleNightWarmTint(!nightWarmTintEnabled) },
+          label = {
+            Text(
+              if (nightWarmTintEnabled) {
+                "Night Warm Tint (Eye Comfort): ON"
+              } else {
+                "Night Warm Tint (Eye Comfort)"
+              },
+            )
+          },
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+      if (onToggleDimOnLongPause != null) {
+        FilterChip(
+          selected = dimOnLongPauseEnabled,
+          onClick = { onToggleDimOnLongPause(!dimOnLongPauseEnabled) },
+          label = {
+            Text(
+              if (dimOnLongPauseEnabled) {
+                "Dim Screen on Long Pause: ON"
+              } else {
+                "Dim Screen on Long Pause"
+              },
+            )
+          },
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+      if (onOpenCastDialog != null) {
+        androidx.compose.material3.OutlinedButton(
+          onClick = onOpenCastDialog,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(if (isCasting) "Casting to TV / DLNA (Manage)" else "Cast to TV / DLNA")
         }
       }
       Text(

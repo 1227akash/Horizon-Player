@@ -9,6 +9,9 @@
 
 package app.video.player.ui.player.controls.components
 
+import app.video.player.ui.components.AppTooltipFilledIconButton
+import app.video.player.ui.components.AppTooltipFilledTonalIconButton
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -394,6 +397,7 @@ internal fun SeekbarWithTimers(
   applyHorizontalPadding: Boolean = true,
   timerTextColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
   centerContent: @Composable () -> Unit = {},
+  showCenterContentInLandscape: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val clickEvent = LocalPlayerButtonsClickEvent.current
@@ -478,7 +482,12 @@ internal fun SeekbarWithTimers(
           },
         )
 
-        centerContent()
+        Box(
+          modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          centerContent()
+        }
 
         VideoTimer(
           value = if (timersInverted.second) -remaining else duration,
@@ -492,11 +501,17 @@ internal fun SeekbarWithTimers(
       }
     }
   } else {
-    Row(
-      modifier = modifier.fillMaxWidth().height(if (showWavyVisualizer) 70.dp else 48.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
+    Column(modifier = modifier.fillMaxWidth()) {
+      if (showCenterContentInLandscape) {
+        Box(modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
+          centerContent()
+        }
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth().height(if (showWavyVisualizer) 70.dp else 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
       VideoTimer(
         value = if (isUserInteracting) userPosition else position,
         isInverted = timersInverted.first,
@@ -547,6 +562,7 @@ internal fun SeekbarWithTimers(
         },
         modifier = Modifier.widthIn(min = 64.dp).wrapContentWidth(),
       )
+      }
     }
   }
 }
@@ -2402,10 +2418,20 @@ fun SeekbarStyleLivePreview(
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
       )
-      FilledTonalIconButton(onClick = { position = 0f }, modifier = Modifier.size(48.dp)) {
+      AppTooltipFilledTonalIconButton(
+        tooltipTitle = stringResource(R.string.player_restart_action),
+        tooltipDescription = "Restart seekbar preview from beginning",
+        onClick = { position = 0f },
+        modifier = Modifier.size(48.dp),
+      ) {
         Icon(Icons.RoundedFilled.Refresh, contentDescription = stringResource(R.string.player_restart_action))
       }
-      FilledIconButton(onClick = { paused = !paused }, modifier = Modifier.size(48.dp)) {
+      AppTooltipFilledIconButton(
+        tooltipTitle = stringResource(if (paused) R.string.ui_play else R.string.audiobook_pause),
+        tooltipDescription = "Toggle seekbar preview animation",
+        onClick = { paused = !paused },
+        modifier = Modifier.size(48.dp),
+      ) {
         Icon(
           if (paused) Icons.RoundedFilled.PlayArrow else Icons.RoundedFilled.Pause,
           contentDescription = stringResource(if (paused) R.string.ui_play else R.string.audiobook_pause),

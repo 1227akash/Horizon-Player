@@ -4,6 +4,9 @@
 
 package app.video.player.ui.player.controls.components.sheets
 
+import app.video.player.ui.components.AppTooltipIconButton
+import kotlinx.coroutines.launch
+
 import app.video.player.ui.player.PlaybackSession
 import app.video.player.ui.player.Sheets
 
@@ -64,12 +67,25 @@ fun LyricsSheet(
   modifier: Modifier = Modifier,
 ) {
   val state by viewModel.lyricsUiState.collectAsState()
+  val playbackState by PlaybackSession.state.collectAsState()
   val mediaTitle by PlaybackSession.propString["media-title"].collectAsState()
   val artistName by PlaybackSession.propString["metadata/by-key/Artist"].collectAsState()
-  val displayTitle = mediaTitle?.takeIf { it.isNotBlank() } ?: "Current Track"
-  val displayArtist = artistName?.takeIf { it.isNotBlank() } ?: ""
+  val displayTitle =
+    playbackState.currentItem?.title?.takeIf { it.isNotBlank() }
+      ?: mediaTitle?.takeIf { it.isNotBlank() }
+      ?: "Current Track"
+  val displayArtist =
+    playbackState.currentItem?.artist?.takeIf { it.isNotBlank() }
+      ?: artistName?.takeIf { it.isNotBlank() }
+      ?: ""
 
   val listState = rememberLazyListState()
+
+  LaunchedEffect(Unit) {
+    if (state.lyrics == null && !state.isLoading) {
+      viewModel.loadLyricsForCurrentTrack()
+    }
+  }
 
   // Auto-scroll to active line
   LaunchedEffect(state.activeLineIndex) {
@@ -127,7 +143,11 @@ fun LyricsSheet(
           }
         }
 
-        IconButton(onClick = onDismiss) {
+        AppTooltipIconButton(
+          tooltipTitle = "Close",
+          tooltipDescription = "Close lyrics sheet",
+          onClick = onDismiss,
+        ) {
           Icon(
             imageVector = Icons.RoundedFilled.Close,
             contentDescription = "Close",

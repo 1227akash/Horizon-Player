@@ -103,6 +103,8 @@ class App :
     val resetVersion: Long,
   )
 
+  private var usbDacMonitor: app.video.player.audio.UsbDacMonitor? = null
+
   companion object {
     @Volatile var isInForeground: Boolean = false
       private set
@@ -111,8 +113,8 @@ class App :
     private const val THUMBNAIL_WARMUP_DELAY_MS = 1_500L
     // Was 3 minutes, shorter than a normal folder browse-through. Every open inside that window
     // paid a full core rebuild: initOptions() plus MPVLib.init() (mpv.conf + Lua scripts).
-    private const val IDLE_MPV_CORE_GRACE_MS = 20L * 60L * 1000L
-    private const val WATCH_STATS_INTERVAL_MS = 15_000L
+    private const val IDLE_MPV_CORE_GRACE_MS = 5L * 60L * 1000L
+    private const val WATCH_STATS_INTERVAL_MS = 30_000L
     private val activeActivities = java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(java.util.WeakHashMap<Activity, Boolean>()))
 
     fun closeAppCompletely(context: android.content.Context? = null) {
@@ -203,6 +205,9 @@ class App :
     runCatching { SettingsRestoreGuard.onProcessStart(this) }
       .onFailure { Log.w(TAG, "Could not check restored settings", it) }
 
+    // Apply any staged database restore before Koin/Room opens horizonplayer.db
+    app.video.player.preferences.EncryptedBackupManager.applyPendingDatabaseRestore(this)
+
     // Initialize Koin
     startKoin {
       androidContext(this@App)
@@ -219,6 +224,7 @@ class App :
     if (!BuildConfig.MPV_SUPPORTS_VULKAN) {
       getKoin().get<DecoderPreferences>().useVulkan.set(false)
     }
+    usbDacMonitor = app.video.player.audio.UsbDacMonitor(this, getKoin().get()).also { it.start() }
     registerActivityLifecycleCallbacks(this)
     if (BuildConfig.ENABLE_UPDATE_FEATURE) {
       applicationScope.launch(Dispatchers.IO) {
@@ -259,8 +265,6 @@ class App :
         }
       }.onFailure { error ->
         Log.e(TAG, "Failed to initialize MediaInfoActivityAlias setting on launch", error)
-      }.onFailure { error ->
-        Log.e(TAG, "Failed to initialize WebStreamLinksActivityAlias setting on launch", error)
       }
     }
 
@@ -277,6 +281,28 @@ class App :
   override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
     BitmapMemoryCaches.trimMemory(level)
+    @Suppress("DEPRECATION")
+    if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+      level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+    ) {
+      val state = PlaybackSession.state.value
+      if (state.phase == PlaybackPhase.IDLE &&
+        state.currentItem == null &&
+        !state.surfaceAttached &&
+        PlaybackSession.isInitialized
+      ) {
+        applicationScope.launch {
+          val latest = PlaybackSession.state.value
+          if (latest.phase == PlaybackPhase.IDLE &&
+            latest.currentItem == null &&
+            !latest.surfaceAttached &&
+            PlaybackSession.isInitialized
+          ) {
+            PlaybackSession.destroy()
+          }
+        }
+      }
+    }
   }
 
   @Suppress("DEPRECATION")
@@ -365,7 +391,6 @@ class App :
     if (activity is PlayerActivity) PlaybackPerformanceTrace.mark("PLAYER_ACTIVITY_STARTED")
     if (startedActivityCount++ == 0) {
       mediaStoreLiveMonitor.start()
-      getKoin().get<app.video.player.domain.syncplay.SyncplayManager>().onAppForegrounded()
       TvRemoteServer.onAppForeground(this)
       scheduleFastThumbnailWarmupOnce()
       scheduleMetadataMaintenanceOnce()
@@ -381,7 +406,6 @@ class App :
       mediaStoreLiveMonitor.stop()
       TvRemoteServer.onAppBackground(this)
       pauseVideoWhenBackgroundPlaybackDisabled(activity)
-      getKoin().get<app.video.player.domain.syncplay.SyncplayManager>().onAppBackgrounded()
       scheduleSettingsAutoBackup()
     }
   }
@@ -453,6 +477,7 @@ class App :
 
   override fun onActivityResumed(activity: Activity) {
     TvInputDispatcher.onActivityResumed(activity)
+    usbDacMonitor?.onActivityResumed(activity)
     // Restored settings count as working once a screen has stayed up with them for a while.
     SettingsRestoreGuard.onScreenShown(activity)
     if (BuildConfig.ENABLE_UPDATE_FEATURE) {
@@ -484,6 +509,7 @@ class App :
   }
 
   override fun onActivityPaused(activity: Activity) {
+    usbDacMonitor?.onActivityPaused(activity)
     SettingsRestoreGuard.onScreenHidden()
     TvInputDispatcher.onActivityPaused(activity)
   }
@@ -594,6 +620,9 @@ class App :
       } catch (cancellation: CancellationException) {
         fastThumbnailsStarted.set(false)
         throw cancellation
+      } catch (error: LinkageError) {
+        fastThumbnailsStarted.set(false)
+        Log.w(TAG, "Deferred FastThumbnails initialization failed due to native linkage error", error)
       } catch (error: Exception) {
         fastThumbnailsStarted.set(false)
         Log.w(TAG, "Deferred FastThumbnails initialization failed", error)

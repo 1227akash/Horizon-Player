@@ -20,25 +20,39 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
@@ -73,9 +87,18 @@ import app.video.player.preferences.BrowserPreferences
 import app.video.player.preferences.MediaLayoutMode
 import app.video.player.preferences.preference.collectAsState
 import app.video.player.presentation.components.RemoteImage
+import app.video.player.ui.browser.LocalNavigationBarHeight
+import app.video.player.ui.browser.NavigationBarState
 import app.video.player.ui.browser.cards.SelectionIndicator
 import app.video.player.ui.browser.cards.animatedSelectionColor
+import app.video.player.ui.browser.components.mediaItemMotion
 import app.video.player.ui.browser.selection.SelectionManager
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import app.video.player.ui.theme.AppMotion
 import app.video.player.ui.browser.states.EmptyState
 import app.video.player.ui.browser.videolist.VideoWithPlaybackInfo
 import app.video.player.ui.icons.Icon
@@ -119,165 +142,232 @@ fun MoviesTabContent(
     }
   }
 
-  val filteredMovies = remember(movieCandidates, selectedFilterIndex) {
-    when (selectedFilterIndex) {
-      1 -> movieCandidates.filter {
-        (it.progressPercentage == null || it.progressPercentage == 0f) && !it.isWatched
-      }
-      2 -> movieCandidates.filter {
-        (it.progressPercentage ?: 0f) > 0f && !it.isWatched
-      }
-      else -> movieCandidates
-    }.let { list ->
-      if (openMovieDetailsOnTap) MovieClassifier.groupSeriesForDisplay(list) { it.video } else list
+  val (groupedMovies, seriesEpisodesByRepPath) = remember(movieCandidates) {
+    val episodesByRep = mutableMapOf<String, List<VideoWithPlaybackInfo>>()
+    val grouped = MovieClassifier.groupSeriesForDisplay(
+      items = movieCandidates,
+      videoSelector = { it.video },
+      mergeGroup = { rep, eps ->
+        if (eps.size > 1) {
+          episodesByRep[rep.video.path] = eps
+        }
+        val allWatched = eps.isNotEmpty() && eps.all { it.isWatched }
+        val anyStarted = eps.any { (it.progressPercentage ?: 0f) > 0f || it.isWatched }
+        val combinedProgress = if (allWatched) {
+          1f
+        } else if (anyStarted) {
+          eps.count { it.isWatched }.toFloat() / eps.size.toFloat()
+        } else {
+          0f
+        }
+        rep.copy(
+          isWatched = allWatched,
+          progressPercentage = if (anyStarted) combinedProgress.coerceAtLeast(0.01f) else null,
+        )
+      },
+    )
+    grouped to episodesByRep.toMap()
+  }
+
+  var activeSeriesRepPath by rememberSaveable { mutableStateOf<String?>(null) }
+  val activeSeriesEpisodes = activeSeriesRepPath?.let { seriesEpisodesByRepPath[it] }
+
+  val handleMovieTap: (VideoWithPlaybackInfo) -> Unit = { item ->
+    val mergedEpisodes = seriesEpisodesByRepPath[item.video.path]
+    when {
+      selectionManager?.isInSelectionMode == true -> selectionManager.toggleFromUser(item.video)
+      openMovieDetailsOnTap || onPlayMedia == null -> onOpenMovieDetails(item.video)
+      !mergedEpisodes.isNullOrEmpty() -> activeSeriesRepPath = item.video.path
+      else -> onPlayMedia(item.video)
     }
   }
+
+  val filteredMovies = remember(groupedMovies, selectedFilterIndex) {
+    when (selectedFilterIndex) {
+      1 -> groupedMovies.filter {
+        (it.progressPercentage == null || it.progressPercentage == 0f) && !it.isWatched
+      }
+      2 -> groupedMovies.filter {
+        (it.progressPercentage ?: 0f) > 0f && !it.isWatched
+      }
+      else -> groupedMovies
+    }
+  }
+
+  val topBarPadding = app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current
 
   Column(
     modifier = modifier.fillMaxSize(),
   ) {
-    // Filter Chips Row: [ All ] [ Unwatched ] [ Started ]
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp, vertical = 4.dp),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      FilterChip(
-        selected = selectedFilterIndex == 0,
-        onClick = { selectedFilterIndex = 0 },
-        label = { Text(stringResource(R.string.ui_filter_all)) },
-        colors = FilterChipDefaults.filterChipColors(
-          selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-          selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
-      )
-
-      FilterChip(
-        selected = selectedFilterIndex == 1,
-        onClick = { selectedFilterIndex = 1 },
-        label = { Text(stringResource(R.string.ui_filter_unwatched)) },
-        colors = FilterChipDefaults.filterChipColors(
-          selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-          selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
-      )
-
-      FilterChip(
-        selected = selectedFilterIndex == 2,
-        onClick = { selectedFilterIndex = 2 },
-        label = { Text(stringResource(R.string.ui_filter_started)) },
-        colors = FilterChipDefaults.filterChipColors(
-          selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-          selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
-      )
-    }
-
-    // Subtitle: "X titles"
-    Text(
-      text = "${filteredMovies.size} titles",
-      style = MaterialTheme.typography.labelSmall.copy(
-        fontWeight = FontWeight.Bold,
-        fontSize = 12.sp,
-      ),
-      color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-      modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
-    )
-
     val refreshState = isRefreshing ?: remember { mutableStateOf(false) }
+    val reduceMotion = AppMotion.shouldReduceMotion()
+    val navBarClearance = maxOf(
+      LocalNavigationBarHeight.current,
+      NavigationBarState.bottomOverlayClearance,
+    )
+    val systemBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomContentPadding = navBarClearance + systemBottomInset + 16.dp
     PullRefreshBox(
       isRefreshing = refreshState,
       onRefresh = { onRefresh?.invoke() },
       modifier = Modifier.fillMaxSize(),
     ) {
-      // Movie Posters Grid / List or Empty State
-      if (filteredMovies.isEmpty()) {
-      val (emptyTitleRes, emptyMessageRes) = when (selectedFilterIndex) {
-        1 -> R.string.movies_unwatched_empty_title to R.string.movies_unwatched_empty_message
-        2 -> R.string.movies_started_empty_title to R.string.movies_started_empty_message
-        else -> R.string.movies_empty_title to R.string.movies_empty_message
-      }
-      Box(
+      AnimatedContent(
+        targetState = Triple(filteredMovies.isEmpty(), layoutMode, selectedFilterIndex),
+        transitionSpec = {
+          if (reduceMotion) {
+            androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+          } else {
+            fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+          }
+        },
+        label = "movies_tab_mode",
         modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-      ) {
-        EmptyState(
-          icon = Icons.RoundedFilled.Movie,
-          title = stringResource(emptyTitleRes),
-          message = stringResource(emptyMessageRes),
-        )
-      }
-    } else if (layoutMode == MediaLayoutMode.LIST) {
-      LazyColumn(
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxSize(),
-      ) {
-        items(
-          items = filteredMovies,
-          key = { it.video.path },
-        ) { item ->
-          val isSelected = selectionManager?.isSelected(item.video) == true
-          MovieListItemCard(
-            item = item,
-            movieMetadataRepo = movieMetadataRepo,
-            isSelected = isSelected,
-            onClick = {
-              if (selectionManager?.isInSelectionMode == true) {
-                selectionManager.toggleFromUser(item.video)
-              } else if (openMovieDetailsOnTap || onPlayMedia == null) {
-                onOpenMovieDetails(item.video)
-              } else {
-                onPlayMedia(item.video)
-              }
-            },
-            onPlayClick = {
-              if (selectionManager?.isInSelectionMode == true) {
-                selectionManager.toggleFromUser(item.video)
-              } else if (onPlayMedia != null) {
-                onPlayMedia(item.video)
-              } else {
-                onOpenMovieDetails(item.video)
-              }
-            },
-            onLongClick = { selectionManager?.handleLongClick(item.video) },
-          )
-        }
-      }
-    } else {
-      LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = moviePosterSize.dp),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize(),
-      ) {
-        items(
-          items = filteredMovies,
-          key = { it.video.path },
-        ) { item ->
-          val isSelected = selectionManager?.isSelected(item.video) == true
-          MoviePosterCard(
-            item = item,
-            movieMetadataRepo = movieMetadataRepo,
-            isSelected = isSelected,
-            onClick = {
-              if (selectionManager?.isInSelectionMode == true) {
-                selectionManager.toggleFromUser(item.video)
-              } else if (openMovieDetailsOnTap || onPlayMedia == null) {
-                onOpenMovieDetails(item.video)
-              } else {
-                onPlayMedia(item.video)
-              }
-            },
-            onLongClick = { selectionManager?.handleLongClick(item.video) },
-          )
+      ) { (isEmpty, mode, filterIdx) ->
+        if (isEmpty) {
+          val (emptyTitleRes, emptyMessageRes) = when (filterIdx) {
+            1 -> R.string.movies_unwatched_empty_title to R.string.movies_unwatched_empty_message
+            2 -> R.string.movies_started_empty_title to R.string.movies_started_empty_message
+            else -> R.string.movies_empty_title to R.string.movies_empty_message
+          }
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .padding(top = topBarPadding, bottom = bottomContentPadding),
+            contentAlignment = Alignment.Center,
+          ) {
+            EmptyState(
+              icon = Icons.RoundedFilled.Movie,
+              title = stringResource(emptyTitleRes),
+              message = stringResource(emptyMessageRes),
+            )
+          }
+        } else if (mode == MediaLayoutMode.LIST) {
+          LazyColumn(
+            contentPadding = PaddingValues(
+              start = 12.dp,
+              end = 12.dp,
+              top = topBarPadding + 8.dp,
+              bottom = bottomContentPadding,
+            ),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxSize(),
+          ) {
+            item(key = "movies_title_count") {
+              Text(
+                text = "${filteredMovies.size} titles",
+                style = MaterialTheme.typography.labelSmall.copy(
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 12.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+              )
+            }
+            items(
+              items = filteredMovies,
+              key = { it.video.path },
+            ) { item ->
+              val isSelected = selectionManager?.isSelected(item.video) == true
+              val mergedEpisodes = seriesEpisodesByRepPath[item.video.path]
+              MovieListItemCard(
+                item = item,
+                mergedSeriesEpisodes = mergedEpisodes,
+                movieMetadataRepo = movieMetadataRepo,
+                isSelected = isSelected,
+                onClick = { handleMovieTap(item) },
+                onPlayClick = { handleMovieTap(item) },
+                onLongClick = { selectionManager?.handleLongClick(item.video) },
+                modifier = mediaItemMotion(),
+              )
+            }
+          }
+        } else {
+          LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = moviePosterSize.dp),
+            contentPadding = PaddingValues(
+              start = 14.dp,
+              end = 14.dp,
+              top = topBarPadding + 8.dp,
+              bottom = bottomContentPadding,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize(),
+          ) {
+            item(
+              key = "movies_title_count",
+              span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) },
+            ) {
+              Text(
+                text = "${filteredMovies.size} titles",
+                style = MaterialTheme.typography.labelSmall.copy(
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 12.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+              )
+            }
+            items(
+              items = filteredMovies,
+              key = { it.video.path },
+            ) { item ->
+              val isSelected = selectionManager?.isSelected(item.video) == true
+              val mergedEpisodes = seriesEpisodesByRepPath[item.video.path]
+              MoviePosterCard(
+                item = item,
+                mergedSeriesEpisodes = mergedEpisodes,
+                movieMetadataRepo = movieMetadataRepo,
+                isSelected = isSelected,
+                onClick = { handleMovieTap(item) },
+                onLongClick = { selectionManager?.handleLongClick(item.video) },
+                modifier = mediaItemMotion(),
+              )
+            }
+          }
         }
       }
     }
+  }
+
+  if (!activeSeriesEpisodes.isNullOrEmpty() && onPlayMedia != null) {
+    SeriesEpisodesBottomSheet(
+      episodes = activeSeriesEpisodes,
+      movieMetadataRepo = movieMetadataRepo,
+      onDismiss = { activeSeriesRepPath = null },
+      onPlayEpisode = { episodeVideo ->
+        activeSeriesRepPath = null
+        onPlayMedia(episodeVideo)
+      },
+      onOpenSeriesDetails = { repVideo ->
+        activeSeriesRepPath = null
+        onOpenMovieDetails(repVideo)
+      },
+    )
+  }
+}
+
+private fun buildMovieEpisodeBadge(
+  video: Video,
+  mergedSeriesEpisodes: List<VideoWithPlaybackInfo>?,
+): String? {
+  if (!mergedSeriesEpisodes.isNullOrEmpty()) {
+    val seasons = mergedSeriesEpisodes
+      .mapNotNull { MovieClassifier.extractSeriesEpisodeInfo(it.video)?.season }
+      .distinct()
+    val count = mergedSeriesEpisodes.size
+    return when {
+      seasons.size > 1 -> "${seasons.size}S · $count EP"
+      seasons.size == 1 -> "S${seasons.first().toString().padStart(2, '0')} · $count EP"
+      else -> "$count EP"
     }
+  }
+  val parsedInfo = MediaInfoParser.parse(video.displayName.ifBlank { video.title })
+  return when {
+    parsedInfo.season != null -> "S${parsedInfo.season.toString().padStart(2, '0')}"
+    parsedInfo.episode != null -> "EP ${parsedInfo.episode.toString().padStart(2, '0')}"
+    else -> null
   }
 }
 
@@ -285,6 +375,7 @@ fun MoviesTabContent(
 @Composable
 private fun MoviePosterCard(
   item: VideoWithPlaybackInfo,
+  mergedSeriesEpisodes: List<VideoWithPlaybackInfo>?,
   movieMetadataRepo: MovieMetadataRepository,
   isSelected: Boolean,
   onClick: () -> Unit,
@@ -302,17 +393,8 @@ private fun MoviePosterCard(
     }
   }
 
-  val parsedInfo = remember(video.displayName, video.title) {
-    MediaInfoParser.parse(video.displayName.ifBlank { video.title })
-  }
-  val episodeBadge = remember(parsedInfo) {
-    when {
-      parsedInfo.season != null ->
-        "S${parsedInfo.season.toString().padStart(2, '0')}"
-      parsedInfo.episode != null ->
-        "EP ${parsedInfo.episode.toString().padStart(2, '0')}"
-      else -> null
-    }
+  val episodeBadge = remember(video.path, video.displayName, video.title, mergedSeriesEpisodes) {
+    buildMovieEpisodeBadge(video, mergedSeriesEpisodes)
   }
 
   val displayTitle = metadata?.title?.takeIf { it.isNotBlank() } ?: video.displayName
@@ -424,6 +506,24 @@ private fun MoviePosterCard(
               .align(Alignment.TopEnd)
               .padding(6.dp),
           )
+        } else if (item.isWatched) {
+          Surface(
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = Color(0xFF2E7D32),
+            modifier = Modifier
+              .align(Alignment.TopEnd)
+              .padding(6.dp)
+              .size(22.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.RoundedFilled.Check,
+                contentDescription = "Watched",
+                tint = Color.White,
+                modifier = Modifier.size(14.dp),
+              )
+            }
+          }
         }
 
         // Duration Tag at the bottom of the poster
@@ -447,26 +547,6 @@ private fun MoviePosterCard(
           }
         }
 
-        val remainingMs = item.timeRemaining
-        if (video.duration > 0L && remainingMs != null && remainingMs > 0L && remainingMs < video.duration) {
-          val watchedFraction = ((video.duration - remainingMs).toFloat() / video.duration.toFloat()).coerceIn(0f, 1f)
-          if (watchedFraction > 0.01f) {
-            Box(
-              modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(4.dp)
-                .background(Color.Black.copy(alpha = 0.55f)),
-            ) {
-              Box(
-                modifier = Modifier
-                  .fillMaxWidth(watchedFraction)
-                  .height(4.dp)
-                  .background(MaterialTheme.colorScheme.primary),
-              )
-            }
-          }
-        }
       }
 
       // Title below poster
@@ -501,6 +581,7 @@ private fun MoviePosterCard(
 @Composable
 private fun MovieListItemCard(
   item: VideoWithPlaybackInfo,
+  mergedSeriesEpisodes: List<VideoWithPlaybackInfo>?,
   movieMetadataRepo: MovieMetadataRepository,
   isSelected: Boolean,
   onClick: () -> Unit,
@@ -519,17 +600,8 @@ private fun MovieListItemCard(
     }
   }
 
-  val parsedInfo = remember(video.displayName, video.title) {
-    MediaInfoParser.parse(video.displayName.ifBlank { video.title })
-  }
-  val episodeBadge = remember(parsedInfo) {
-    when {
-      parsedInfo.season != null ->
-        "S${parsedInfo.season.toString().padStart(2, '0')}"
-      parsedInfo.episode != null ->
-        "EP ${parsedInfo.episode.toString().padStart(2, '0')}"
-      else -> null
-    }
+  val episodeBadge = remember(video.path, video.displayName, video.title, mergedSeriesEpisodes) {
+    buildMovieEpisodeBadge(video, mergedSeriesEpisodes)
   }
 
   val displayTitle = metadata?.title?.takeIf { it.isNotBlank() } ?: video.displayName
@@ -713,6 +785,333 @@ private fun MovieListItemCard(
             overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
           )
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SeriesEpisodesBottomSheet(
+  episodes: List<VideoWithPlaybackInfo>,
+  movieMetadataRepo: MovieMetadataRepository,
+  onDismiss: () -> Unit,
+  onPlayEpisode: (Video) -> Unit,
+  onOpenSeriesDetails: (Video) -> Unit,
+) {
+  val repItem = episodes.firstOrNull() ?: return
+  val repVideo = repItem.video
+  val thumbnailRepository = koinInject<ThumbnailRepository>()
+
+  val indexedEpisodes = remember(episodes) {
+    episodes.mapIndexed { idx, epItem ->
+      val info = MovieClassifier.extractSeriesEpisodeInfo(epItem.video)
+      Triple(epItem, info?.season ?: 1, info?.episode ?: (idx + 1))
+    }
+  }
+  val episodesBySeason = remember(indexedEpisodes) {
+    indexedEpisodes.groupBy { it.second }.toSortedMap()
+  }
+  val seasons = remember(episodesBySeason) { episodesBySeason.keys.toList() }
+
+  val nextEpisodeItem = remember(episodes) {
+    episodes.firstOrNull { !it.isWatched && (it.progressPercentage ?: 0f) > 0f }
+      ?: episodes.firstOrNull { !it.isWatched }
+      ?: repItem
+  }
+  val initialSeason = remember(nextEpisodeItem, indexedEpisodes, seasons) {
+    indexedEpisodes.firstOrNull { it.first.video.path == nextEpisodeItem.video.path }?.second
+      ?: seasons.firstOrNull()
+      ?: 1
+  }
+  var selectedSeason by rememberSaveable(repVideo.path) { mutableIntStateOf(initialSeason) }
+  if (selectedSeason !in episodesBySeason && seasons.isNotEmpty()) {
+    selectedSeason = seasons.first()
+  }
+
+  var metadata by remember(repVideo.path) {
+    mutableStateOf(movieMetadataRepo.getCachedMetadata(repVideo))
+  }
+  LaunchedEffect(repVideo.path, seasons) {
+    val fetched = movieMetadataRepo.getOrFetchMetadata(
+      video = repVideo,
+      forceRefresh = false,
+      seasonsToEnrich = seasons,
+    )
+    metadata = fetched
+  }
+
+  val fallbackTitle = remember(repVideo.displayName, repVideo.title) {
+    MediaInfoParser.parse(repVideo.displayName.ifBlank { repVideo.title })
+      .title
+      .trim()
+      .ifBlank { repVideo.displayName.substringBeforeLast('.') }
+  }
+  val seriesTitle = metadata?.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
+  val watchedCount = remember(episodes) { episodes.count { it.isWatched } }
+  val subtitleParts = buildList {
+    if (seasons.size > 1) {
+      add("${seasons.size} Seasons")
+    } else if (seasons.size == 1) {
+      add("Season ${seasons.first()}")
+    }
+    add("${episodes.size} Episodes")
+    if (watchedCount > 0) {
+      add("$watchedCount watched")
+    }
+  }
+
+  val density = LocalDensity.current
+  val posterWidthPx = remember(density) { with(density) { 120.dp.roundToPx() } }
+  val posterHeightPx = remember(posterWidthPx) { (posterWidthPx * 1.5f).toInt() }
+  var fallbackPoster by remember(repVideo.path) {
+    mutableStateOf<Bitmap?>(thumbnailRepository.peekThumbnailFromMemory(repVideo, posterWidthPx, posterHeightPx))
+  }
+  LaunchedEffect(repVideo.path, metadata?.posterUrl, metadata?.backdropUrl) {
+    val hasOnlineArt = !metadata?.posterUrl.isNullOrBlank() || !metadata?.backdropUrl.isNullOrBlank()
+    if (!hasOnlineArt && fallbackPoster == null) {
+      val loaded = withContext(Dispatchers.IO) {
+        thumbnailRepository.getThumbnail(repVideo, posterWidthPx, posterHeightPx)
+      }
+      if (loaded != null) {
+        fallbackPoster = loaded
+      }
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val seasonEpisodes = episodesBySeason[selectedSeason].orEmpty()
+
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(max = 580.dp)
+        .padding(horizontal = 16.dp)
+        .padding(bottom = 24.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .width(48.dp)
+            .aspectRatio(2f / 3f)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+          contentAlignment = Alignment.Center,
+        ) {
+          val posterUrl = metadata?.posterUrl ?: metadata?.backdropUrl
+          if (!posterUrl.isNullOrBlank()) {
+            RemoteImage(
+              url = posterUrl,
+              contentDescription = seriesTitle,
+              contentScale = ContentScale.Crop,
+              maxDimensionPx = 400,
+              modifier = Modifier.fillMaxSize(),
+            )
+          } else if (fallbackPoster != null) {
+            Image(
+              bitmap = fallbackPoster!!.asImageBitmap(),
+              contentDescription = seriesTitle,
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize(),
+            )
+          } else {
+            Icon(
+              imageVector = Icons.RoundedFilled.Movie,
+              contentDescription = null,
+              modifier = Modifier.size(22.dp),
+              tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            )
+          }
+        }
+
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+          Text(
+            text = seriesTitle,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = subtitleParts.joinToString(" • "),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+
+        OutlinedButton(
+          onClick = { onOpenSeriesDetails(repVideo) },
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+          shape = RoundedCornerShape(12.dp),
+        ) {
+          Text(
+            text = "Details",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+          )
+        }
+      }
+
+      val nextInfo = remember(nextEpisodeItem, indexedEpisodes) {
+        indexedEpisodes.firstOrNull { it.first.video.path == nextEpisodeItem.video.path }
+      }
+      val nextLabel = if (nextInfo != null) {
+        val tag = "S%02dE%02d".format(nextInfo.second, nextInfo.third)
+        if ((nextEpisodeItem.progressPercentage ?: 0f) > 0f && !nextEpisodeItem.isWatched) {
+          "Resume $tag"
+        } else {
+          "Play $tag"
+        }
+      } else {
+        "Play"
+      }
+      Button(
+        onClick = { onPlayEpisode(nextEpisodeItem.video) },
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(
+          containerColor = MaterialTheme.colorScheme.primary,
+          contentColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Icon(
+          imageVector = Icons.RoundedFilled.PlayArrow,
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = nextLabel,
+          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+        )
+      }
+
+      if (seasons.size > 1) {
+        LazyRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          items(seasons) { seasonNum ->
+            FilterChip(
+              selected = seasonNum == selectedSeason,
+              onClick = { selectedSeason = seasonNum },
+              label = { Text("Season $seasonNum") },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+              ),
+              shape = RoundedCornerShape(12.dp),
+            )
+          }
+        }
+      }
+
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+      LazyColumn(
+        modifier = Modifier.weight(1f, fill = false),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        items(
+          items = seasonEpisodes,
+          key = { it.first.video.path },
+        ) { (epItem, seasonNum, epNum) ->
+          val epVideo = epItem.video
+          val epProgress = epItem.progressPercentage ?: 0f
+          val epIsWatched = epItem.isWatched
+          val epKey = MovieMetadataRepository.episodeKey(seasonNum, epNum)
+          val epTitle = metadata?.episodeTitles?.get(epKey)?.takeIf { it.isNotBlank() }
+            ?: epVideo.displayName.substringBeforeLast('.')
+          val epOverview = metadata?.episodeOverviews?.get(epKey)?.takeIf { it.isNotBlank() }
+          val epStillUrl = metadata?.episodeStills?.get(epKey)
+
+          Card(
+            onClick = { onPlayEpisode(epVideo) },
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(
+              containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              EpisodeThumbnail(
+                epVideo = epVideo,
+                epStillUrl = epStillUrl,
+                epProgress = epProgress,
+                epIsWatched = epIsWatched,
+                thumbnailRepository = thumbnailRepository,
+              )
+
+              Spacer(modifier = Modifier.width(12.dp))
+
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Text(
+                    text = "S%02dE%02d".format(seasonNum, epNum),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                  Text(
+                    text = epTitle,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+
+                val metaLine = buildList {
+                  epVideo.durationFormatted.takeIf { it.isNotBlank() && it != "0s" }?.let { add(it) }
+                  epVideo.sizeFormatted.takeIf { it.isNotBlank() }?.let { add(it) }
+                }.joinToString(" • ")
+                if (metaLine.isNotEmpty()) {
+                  Text(
+                    text = metaLine,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                  )
+                }
+
+                if (epOverview != null) {
+                  Text(
+                    text = epOverview,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+            }
+          }
         }
       }
     }

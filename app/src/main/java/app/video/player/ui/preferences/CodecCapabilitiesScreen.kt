@@ -45,6 +45,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.TooltipAnchorPosition
+import app.video.player.ui.components.AppTooltipIconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -608,11 +610,10 @@ object CodecCapabilitiesScreen : Screen {
       Toast.makeText(context, copiedToastMsg, Toast.LENGTH_SHORT).show()
     }
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         TopAppBar(
+          colors = settingsTopBarColors(),
           title = {
             Column {
               Text(
@@ -632,7 +633,12 @@ object CodecCapabilitiesScreen : Screen {
           },
           navigationIcon = {
             if (LocalShowSettingsBackArrow.current) {
-              IconButton(onClick = { backstack.popSafely() }) {
+              AppTooltipIconButton(
+                tooltipTitle = stringResource(R.string.back),
+                tooltipDescription = "Return to previous settings page",
+                onClick = { backstack.popSafely() },
+                anchorPosition = TooltipAnchorPosition.Below,
+              ) {
                 Icon(
                   imageVector = Icons.RoundedFilled.ArrowBack,
                   contentDescription = stringResource(id = R.string.generic_cancel),
@@ -642,7 +648,12 @@ object CodecCapabilitiesScreen : Screen {
             }
           },
           actions = {
-            IconButton(onClick = copyReportToClipboard) {
+            AppTooltipIconButton(
+              tooltipTitle = "Copy Spec Report",
+              tooltipDescription = "Copy device codec capabilities report to clipboard",
+              onClick = copyReportToClipboard,
+              anchorPosition = TooltipAnchorPosition.Below,
+            ) {
               Icon(
                 imageVector = Icons.RoundedFilled.ContentCopy,
                 contentDescription = "Copy Spec Report",
@@ -650,9 +661,6 @@ object CodecCapabilitiesScreen : Screen {
               )
             }
           },
-          colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-          ),
         )
       },
     ) { innerPadding ->
@@ -660,6 +668,7 @@ object CodecCapabilitiesScreen : Screen {
         rememberSettingsSearchList(CodecCapabilitiesScreen, MaterialTheme.colorScheme.primary)
       LazyColumn(
         state = settingsListState,
+          contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp),
         modifier = Modifier
           .fillMaxSize()
           .padding(innerPadding)
@@ -802,7 +811,11 @@ object CodecCapabilitiesScreen : Screen {
               },
               trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
-                  IconButton(onClick = { searchQuery = "" }) {
+                  AppTooltipIconButton(
+                    tooltipTitle = "Clear",
+                    tooltipDescription = "Clear codec search filter",
+                    onClick = { searchQuery = "" },
+                  ) {
                     Icon(
                       imageVector = Icons.RoundedFilled.Close,
                       contentDescription = "Clear",

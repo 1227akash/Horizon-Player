@@ -1,13 +1,15 @@
 cff-version: 1.2.0
-message: "If you use Horizon Player, please cite it using the metadata below."
+message: "If you use this build of Horizon Player, please cite the repository below."
 type: software
 title: "Horizon Player"
-abstract: "A modern, ultra-lightweight Android video and music player powered by libmpv and Jetpack Compose."
-version: 1.0.6
+abstract: "A modern, ultra-lightweight Android video and music player powered by libmpv, Oboe, and Jetpack Compose."
+version: 1.5.9
 authors:
-  - name: "Krishna"
+  - name: "Akash Tiwari"
+    alias: "1227akash"
+  - name: "Krishna (upstream original author)"
     alias: "Krishna1998"
-repository-code: "https://github.com/Krishna1998/Horizon-Player"
+repository-code: "https://github.com/1227akash/Horizon-Player"
 license: AGPL-3.0-or-later
 keywords:
   - "Android"
@@ -19,8 +21,5 @@ keywords:
   - "Material 3 Expressive"
   - "Liquid Glass"
   - "lyrics"
-  - "sleep timer"
   - "HDR"
   - "media player"
-  - "media streaming"
-  - "subtitles"

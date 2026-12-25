@@ -19,11 +19,11 @@ val activeAbis =
     listOf("arm64-v8a")
   }
 val universalOnlyDistributions = emptySet<String>()
-val sideloadDistributions = setOf("standard")
+val sideloadDistributions = setOf("standard", "noVulkan")
 // AGP cannot build an app bundle while ABI splits produce multiple APKs (issuetracker 402800800).
 val isBundleBuild =
   gradle.startParameter.taskNames.any { it.substringAfterLast(':').startsWith("bundle") }
-val releaseVersionCode = 107
+val releaseVersionCode = 130
 val versionCodeBandSize = 10_000
 val stableVersionCode = releaseVersionCode * versionCodeBandSize + (versionCodeBandSize - 1)
 val previewVersionCode =
@@ -43,20 +43,22 @@ plugins {
 android {
   namespace = "app.video.player"
   compileSdk = 37
-  ndkVersion = "27.3.13750724"
+  ndkVersion = "28.0.13004108"
 
   defaultConfig {
     buildConfigField("boolean", "MEASURE_CONFIGURED", "false")
-    val customAppId = (project.findProperty("customApplicationId") as? String)?.takeIf { it.isNotBlank() }
-      ?: System.getenv("CUSTOM_APPLICATION_ID")?.takeIf { it.isNotBlank() }
+    val customAppId =
+      (project.findProperty("customApplicationId") as? String)?.takeIf { it.isNotBlank() }
+        ?: System.getenv("CUSTOM_APPLICATION_ID")?.takeIf { it.isNotBlank() }
     applicationId = customAppId ?: "video.music.player"
-    minSdk = 26
+    // libmpv.so in mpvlib links Vulkan 1.1 symbols (e.g. vkGetPhysicalDeviceQueueFamilyProperties2) added in API 28.
+    minSdk = 28
     targetSdk = 36
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     // Stable occupies the top of its version band. Preview uses the next band's commit-count
     // offset, so Stable -> Preview -> newer Preview -> next Stable is always an Android upgrade.
     versionCode = stableVersionCode
-    versionName = "1.0.7"
+    versionName = "1.5.9"
 
     vectorDrawables {
       useSupportLibrary = true
@@ -68,6 +70,7 @@ android {
     externalNativeBuild {
       cmake {
         abiFilters += activeAbis
+        arguments += "-DANDROID_STL=c++_static"
       }
     }
   }
@@ -89,6 +92,18 @@ android {
       buildConfigField("String", "UPDATE_APK_VARIANT", "\"standard\"")
       buildConfigField("boolean", "SCOPED_STORAGE_ONLY", "false")
       buildConfigField("boolean", "MPV_SUPPORTS_VULKAN", "true")
+      buildConfigField("boolean", "MPV_SUPPORTS_MEDIACODEC_VULKAN", "false")
+    }
+
+    create("noVulkan") {
+      dimension = "distribution"
+      // OpenGL ES-only mpvlib build avoids Vulkan 1.1 symbols (API 28+) for Android 8.x devices.
+      minSdk = 26
+      buildConfigField("boolean", "IS_PLAY_STORE_BUILD", "false")
+      buildConfigField("boolean", "ENABLE_UPDATE_FEATURE", "true")
+      buildConfigField("String", "UPDATE_APK_VARIANT", "\"no-vulkan\"")
+      buildConfigField("boolean", "SCOPED_STORAGE_ONLY", "false")
+      buildConfigField("boolean", "MPV_SUPPORTS_VULKAN", "false")
       buildConfigField("boolean", "MPV_SUPPORTS_MEDIACODEC_VULKAN", "false")
     }
 
@@ -169,24 +184,28 @@ android {
   }
 
   packaging {
+    jniLibs {
+      useLegacyPackaging = true
+      pickFirsts += "**/libc++_shared.so"
+    }
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
       excludes += "META-INF/DEPENDENCIES"
       excludes += "META-INF/LICENSE*"
+      excludes += "META-INF/**/LICENSE*"
       excludes += "META-INF/NOTICE*"
+      excludes += "META-INF/jsoup/**"
+      excludes += "META-INF/**/verification.properties"
       excludes += "META-INF/*.kotlin_module"
       excludes += "META-INF/*.version"
       excludes += "META-INF/INDEX.LIST"
       excludes += "META-INF/io.netty.versions.properties"
       excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+      excludes += "kotlin/**/*.kotlin_builtins"
       excludes += "DebugProbesKt.bin"
       excludes += "**/*.proto"
       excludes += "META-INF/*.txt"
       excludes += "META-INF/*.md"
-    }
-    jniLibs {
-      useLegacyPackaging = true
-      pickFirsts += "**/libc++_shared.so"
     }
   }
 
@@ -205,7 +224,11 @@ android {
 androidComponents {
   val abiCodes =
     mutableMapOf(
+      "universal" to 0,
+      "armeabi-v7a" to 1,
       "arm64-v8a" to 2,
+      "x86" to 3,
+      "x86_64" to 4,
     )
 
   onVariants { variant ->
@@ -261,6 +284,7 @@ baselineProfile {
 }
 
 dependencies {
+  implementation(project(":audio:decent-usb-audio-driver"))
   baselineProfile(project(":baselineprofile"))
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.test.ext.junit)
@@ -283,7 +307,6 @@ dependencies {
   implementation(libs.kmp.vibrate)
   implementation(libs.androidx.compose.constraintlayout)
   implementation(libs.androidx.constraintlayout)
-  implementation(libs.composables.material.symbols.rounded.filled.android)
   implementation(libs.composables.material.symbols.rounded.filled.cmp)
   implementation(libs.mediasession)
   implementation(libs.androidx.documentfile)
@@ -314,6 +337,7 @@ dependencies {
   implementation(libs.androidx.profileinstaller)
 
   "standardImplementation"(variantOf(libs.mpvlib.standard) { artifactType("aar") })
+  "noVulkanImplementation"(variantOf(libs.mpvlib.no.vulkan) { artifactType("aar") })
 
   implementation(libs.nanohttpd)
   implementation(libs.reorderable)
@@ -336,7 +360,8 @@ fun runCommand(command: String): String? =
     val parts = command.split(' ')
     val process =
       ProcessBuilder(parts)
-        .redirectErrorStream(true)
+        .directory(rootProject.projectDir)
+        .redirectErrorStream(false)
         .start()
 
     val output =
@@ -345,8 +370,7 @@ fun runCommand(command: String): String? =
         .readText()
         .trim()
 
-    process.waitFor()
-    output.ifEmpty { null }
+    if (process.waitFor() == 0) output.ifEmpty { null } else null
   } catch (e: Exception) {
     null
   }

@@ -28,6 +28,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.TooltipAnchorPosition
+import app.video.player.ui.components.AppTooltipIconButton
 import androidx.compose.material3.MaterialTheme
 import app.video.player.presentation.components.AppTextField as OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -145,11 +147,10 @@ data class CustomThemeEditorScreen(
         backgroundDark = parsedBackgroundDark ?: Color(0xFF1C1B1F),
       )
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       topBar = {
         TopAppBar(
+          colors = settingsTopBarColors(),
           title = {
             Text(
               stringResource(
@@ -162,7 +163,12 @@ data class CustomThemeEditorScreen(
             )
           },
           navigationIcon = {
-            IconButton(onClick = { backStack.popSafely() }) {
+            AppTooltipIconButton(
+              tooltipTitle = "Back",
+              tooltipDescription = "Close theme editor",
+              onClick = { backStack.popSafely() },
+              anchorPosition = TooltipAnchorPosition.Below,
+            ) {
               Icon(Icons.RoundedFilled.ArrowBack, contentDescription = null)
             }
           },

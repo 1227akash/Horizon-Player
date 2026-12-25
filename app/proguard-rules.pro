@@ -24,6 +24,8 @@
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
     public static int d(...);
+    public static int i(...);
+    public static int w(...);
 }
 
 # Keep the #708 verifier workaround scoped to the affected types. Global -dontoptimize and
@@ -60,5 +62,4 @@
 
 # Preserve update domain models and Kotlin serialization metadata for release OTA checks
 -keep class app.video.player.domain.update.** { *; }
--keepclassmembers class app.video.player.domain.update.** { *; }
 

@@ -3,7 +3,6 @@ package app.video.player.ui.icons
 import androidx.annotation.DrawableRes
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.roundedfilled.*
-import com.composables.icons.materialsymbols.roundedfilled.R as MaterialSymbolsR
 
 @Suppress("MemberVisibilityCanBePrivate")
 object Icons {
@@ -27,9 +26,6 @@ object Icons {
     val ArrowForward by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.East) }
     val ArrowLeftAlt by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Arrow_left_alt) }
     val AspectRatio by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Aspect_ratio) }
-    val Audiobookshelf by lazy(LazyThreadSafetyMode.NONE) {
-      AppIcon(app.video.player.R.drawable.ic_audiobookshelf_header)
-    }
     val Audiotrack by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Music_note) }
     val AutoAwesome by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Auto_awesome) }
     val AutoFixHigh by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Auto_fix_high) }
@@ -129,9 +125,13 @@ object Icons {
     ) { AppIcon(MaterialSymbols.RoundedFilled.Format_color_reset) }
     val FormatColorText by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Format_color_text) }
     val FormatItalic by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Format_italic) }
+    val FormatLineSpacing by lazy(
+      LazyThreadSafetyMode.NONE,
+    ) { AppIcon(MaterialSymbols.RoundedFilled.Format_line_spacing) }
     val FormatSize by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Format_size) }
     val FrameInspect by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Frame_inspect) }
     val Gesture by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Gesture) }
+    val GraphicEq by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Graphic_eq) }
     val Gradient by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Gradient) }
     val Grain by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Grain) }
     val GridView by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Grid_view) }
@@ -144,9 +144,6 @@ object Icons {
     val Info by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Info) }
     val Image by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Image) }
     val InsertDriveFile by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Description) }
-    val Jellyfin by lazy(LazyThreadSafetyMode.NONE) {
-      AppIcon(app.video.player.R.drawable.ic_jellyfin)
-    }
     val KeyboardArrowDown by lazy(
       LazyThreadSafetyMode.NONE,
     ) { AppIcon(MaterialSymbols.RoundedFilled.Keyboard_arrow_down) }
@@ -173,6 +170,8 @@ object Icons {
     val MoreVert by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.More_vert) }
     val MenuBook by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Menu_book) }
     val Movie by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Movie) }
+    val MusicCast by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Music_cast) }
+    val MusicVideo by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Music_video) }
     val Mystery by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Mystery) }
     val Notifications by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Notifications) }
     val NotInterested by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Block) }
@@ -220,9 +219,6 @@ object Icons {
     val Search by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Search) }
     val Settings by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Settings) }
     val Security by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Security) }
-    val Seerr by lazy(LazyThreadSafetyMode.NONE) {
-      AppIcon(app.video.player.R.drawable.ic_seerr_logo)
-    }
     val Shadow by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Shadow) }
     val Share by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Share) }
     val Shuffle by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Shuffle) }
@@ -251,6 +247,8 @@ object Icons {
     val SystemUpdate by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.System_update) }
     val Thermostat by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Thermostat) }
     val Timer by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Timer) }
+    val ThumbDown by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Thumb_down) }
+    val ThumbUp by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Thumb_up) }
     val Terminal by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Terminal) }
     val Title by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Title) }
     val Tune by lazy(LazyThreadSafetyMode.NONE) { AppIcon(MaterialSymbols.RoundedFilled.Tune) }
@@ -297,7 +295,6 @@ object Icons {
     val ArrowForward get() = Shared.ArrowForward
     val ArrowLeftAlt get() = Shared.ArrowLeftAlt
     val AspectRatio get() = Shared.AspectRatio
-    val Audiobookshelf get() = Shared.Audiobookshelf
     val Audiotrack get() = Shared.Audiotrack
     val AutoAwesome get() = Shared.AutoAwesome
     val AutoFixHigh get() = Shared.AutoFixHigh
@@ -381,9 +378,11 @@ object Icons {
     val FormatColorReset get() = Shared.FormatColorReset
     val FormatColorText get() = Shared.FormatColorText
     val FormatItalic get() = Shared.FormatItalic
+    val FormatLineSpacing get() = Shared.FormatLineSpacing
     val FormatSize get() = Shared.FormatSize
     val FrameInspect get() = Shared.FrameInspect
     val Gesture get() = Shared.Gesture
+    val GraphicEq get() = Shared.GraphicEq
     val Gradient get() = Shared.Gradient
     val Grain get() = Shared.Grain
     val GridView get() = Shared.GridView
@@ -396,7 +395,6 @@ object Icons {
     val Image get() = Shared.Image
     val Info get() = Shared.Info
     val InsertDriveFile get() = Shared.InsertDriveFile
-    val Jellyfin get() = Shared.Jellyfin
     val KeyboardArrowDown get() = Shared.KeyboardArrowDown
     val KeyboardArrowLeft get() = Shared.KeyboardArrowLeft
     val KeyboardArrowRight get() = Shared.KeyboardArrowRight
@@ -417,6 +415,8 @@ object Icons {
     val MoreVert get() = Shared.MoreVert
     val MenuBook get() = Shared.MenuBook
     val Movie get() = Shared.Movie
+    val MusicCast get() = Shared.MusicCast
+    val MusicVideo get() = Shared.MusicVideo
     val Mystery get() = Shared.Mystery
     val Notifications get() = Shared.Notifications
     val NotInterested get() = Shared.NotInterested
@@ -458,7 +458,6 @@ object Icons {
     val Search get() = Shared.Search
     val Settings get() = Shared.Settings
     val Security get() = Shared.Security
-    val Seerr get() = Shared.Seerr
     val Shadow get() = Shared.Shadow
     val Share get() = Shared.Share
     val Shuffle get() = Shared.Shuffle
@@ -483,6 +482,8 @@ object Icons {
     val SystemUpdate get() = Shared.SystemUpdate
     val Thermostat get() = Shared.Thermostat
     val Timer get() = Shared.Timer
+    val ThumbDown get() = Shared.ThumbDown
+    val ThumbUp get() = Shared.ThumbUp
     val Terminal get() = Shared.Terminal
     val Title get() = Shared.Title
     val Tune get() = Shared.Tune
@@ -517,34 +518,34 @@ object Icons {
 
   /** Material Symbols for Android platform APIs that require drawable resource IDs. */
   object Platform {
-    @DrawableRes val FastRewind = MaterialSymbolsR.drawable.materialsymbols_ic_fast_rewind_rounded_filled
+    @DrawableRes val FastRewind = app.video.player.R.drawable.materialsymbols_ic_fast_rewind_rounded_filled
 
-    @DrawableRes val FastForward = MaterialSymbolsR.drawable.materialsymbols_ic_fast_forward_rounded_filled
+    @DrawableRes val FastForward = app.video.player.R.drawable.materialsymbols_ic_fast_forward_rounded_filled
 
-    @DrawableRes val Replay10 = MaterialSymbolsR.drawable.materialsymbols_ic_replay_10_rounded_filled
+    @DrawableRes val Replay10 = app.video.player.R.drawable.materialsymbols_ic_replay_10_rounded_filled
 
-    @DrawableRes val Forward10 = MaterialSymbolsR.drawable.materialsymbols_ic_forward_10_rounded_filled
+    @DrawableRes val Forward10 = app.video.player.R.drawable.materialsymbols_ic_forward_10_rounded_filled
 
-    @DrawableRes val Previous = MaterialSymbolsR.drawable.materialsymbols_ic_skip_previous_rounded_filled
+    @DrawableRes val Previous = app.video.player.R.drawable.materialsymbols_ic_skip_previous_rounded_filled
 
-    @DrawableRes val Play = MaterialSymbolsR.drawable.materialsymbols_ic_play_arrow_rounded_filled
+    @DrawableRes val Play = app.video.player.R.drawable.materialsymbols_ic_play_arrow_rounded_filled
 
-    @DrawableRes val Pause = MaterialSymbolsR.drawable.materialsymbols_ic_pause_rounded_filled
+    @DrawableRes val Pause = app.video.player.R.drawable.materialsymbols_ic_pause_rounded_filled
 
-    @DrawableRes val Next = MaterialSymbolsR.drawable.materialsymbols_ic_skip_next_rounded_filled
+    @DrawableRes val Next = app.video.player.R.drawable.materialsymbols_ic_skip_next_rounded_filled
 
     @DrawableRes val FavoriteBorder = app.video.player.R.drawable.materialsymbols_ic_favorite_rounded
 
-    @DrawableRes val Favorite = MaterialSymbolsR.drawable.materialsymbols_ic_favorite_rounded_filled
+    @DrawableRes val Favorite = app.video.player.R.drawable.materialsymbols_ic_favorite_rounded_filled
 
     @DrawableRes val Repeat = app.video.player.R.drawable.materialsymbols_ic_repeat_rounded
 
-    @DrawableRes val RepeatOn = MaterialSymbolsR.drawable.materialsymbols_ic_repeat_on_rounded_filled
+    @DrawableRes val RepeatOn = app.video.player.R.drawable.materialsymbols_ic_repeat_on_rounded_filled
 
-    @DrawableRes val RepeatOne = MaterialSymbolsR.drawable.materialsymbols_ic_repeat_one_rounded_filled
+    @DrawableRes val RepeatOne = app.video.player.R.drawable.materialsymbols_ic_repeat_one_rounded_filled
 
-    @DrawableRes val Stop = MaterialSymbolsR.drawable.materialsymbols_ic_stop_rounded_filled
+    @DrawableRes val Stop = app.video.player.R.drawable.materialsymbols_ic_stop_rounded_filled
 
-    @DrawableRes val Close = MaterialSymbolsR.drawable.materialsymbols_ic_close_rounded_filled
+    @DrawableRes val Close = app.video.player.R.drawable.materialsymbols_ic_close_rounded_filled
   }
 }

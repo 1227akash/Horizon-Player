@@ -8,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.ripple
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -39,6 +41,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.video.player.ui.components.AppActionTooltipBox
+import app.video.player.ui.components.actionTooltipDescription
 import app.video.player.ui.icons.AppIcon
 import app.video.player.ui.icons.AnimatedIcon
 import app.video.player.ui.player.controls.LocalPlayerButtonsClickEvent
@@ -63,7 +67,7 @@ fun AdaptiveControlsButton(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   icon: AppIcon? = null,
-  onLongClick: () -> Unit = {},
+  onLongClick: (() -> Unit)? = null,
   text: String? = null,
   title: String? = null,
   color: Color? = null,
@@ -74,10 +78,22 @@ fun AdaptiveControlsButton(
   enabled: Boolean = true,
   onLongClickLabel: String? = null,
   borderless: Boolean? = null,
+  tooltipDescription: String? = null,
+  tooltipAnchorPosition: TooltipAnchorPosition = TooltipAnchorPosition.Above,
 ) {
   val scale = LocalPlayerButtonScale.current.coerceIn(0.7f, 1.4f)
   val effectiveButtonSize = if (buttonSize == PlayerLiquidTokens.ButtonSize) buttonSize * scale else buttonSize
   val effectiveIconSize = PlayerLiquidTokens.IconSize * scale
+  val resolvedTooltipTitle = title ?: if (tooltipDescription != null) text else null
+  val resolvedTooltipDesc =
+    when {
+      tooltipDescription != null && !onLongClickLabel.isNullOrBlank() ->
+        actionTooltipDescription(tooltipDescription, onLongClickLabel)
+      tooltipDescription != null -> tooltipDescription
+      !onLongClickLabel.isNullOrBlank() && resolvedTooltipTitle != null ->
+        actionTooltipDescription(resolvedTooltipTitle, onLongClickLabel)
+      else -> null
+    }
   AdaptiveControlsContainer(
     onClick = onClick,
     modifier = modifier.widthIn(min = effectiveButtonSize),
@@ -92,6 +108,9 @@ fun AdaptiveControlsButton(
     backdrop = backdrop,
     enabled = enabled,
     onLongClickLabel = onLongClickLabel,
+    tooltipTitle = resolvedTooltipTitle,
+    tooltipDescription = resolvedTooltipDesc,
+    tooltipAnchorPosition = tooltipAnchorPosition,
   ) {
     if (icon != null) {
       AnimatedIcon(
@@ -118,7 +137,7 @@ fun AdaptiveControlsButton(
 fun AdaptiveControlsContainer(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
-  onLongClick: () -> Unit = {},
+  onLongClick: (() -> Unit)? = null,
   color: Color = Color.Unspecified,
   surfaceColor: Color = Color.Unspecified,
   isInteractive: Boolean = true,
@@ -130,6 +149,9 @@ fun AdaptiveControlsContainer(
   backdrop: Backdrop? = LocalKyantPlayerBackdrop.current,
   enabled: Boolean = true,
   onLongClickLabel: String? = null,
+  tooltipTitle: String? = null,
+  tooltipDescription: String? = null,
+  tooltipAnchorPosition: TooltipAnchorPosition = TooltipAnchorPosition.Above,
   content: @Composable RowScope.() -> Unit,
 ) {
   val liquidGlassEnabled = liquidGlassActive()
@@ -177,6 +199,13 @@ fun AdaptiveControlsContainer(
       .tvFocusHighlight(buttonShape, isInteractive && enabled, clipToShape = !renderLiquidGlass)
       .then(if (isInteractive) Modifier.minimumInteractiveComponentSize() else Modifier)
 
+  val tooltipTitleText = tooltipTitle.orEmpty()
+  AppActionTooltipBox(
+    title = tooltipTitleText,
+    description = tooltipDescription,
+    enabled = isInteractive && tooltipTitleText.isNotBlank(),
+    anchorPosition = tooltipAnchorPosition,
+  ) {
   if (renderLiquidGlass) {
     CompositionLocalProvider(LocalContentColor provides contentTint) {
       LiquidButton(
@@ -184,10 +213,13 @@ fun AdaptiveControlsContainer(
           clickEvent()
           onClick()
         },
-        onLongClick = {
-          clickEvent()
-          onLongClick()
-        },
+        onLongClick =
+          onLongClick?.let { longClick ->
+            {
+              clickEvent()
+              longClick()
+            }
+          },
         onLongClickLabel = onLongClickLabel,
         modifier = controlModifier,
         enabled = isInteractive && enabled,
@@ -246,21 +278,34 @@ fun AdaptiveControlsContainer(
             )
             .then(
               if (isInteractive) {
-                Modifier.combinedClickable(
-                  enabled = enabled,
-                  role = Role.Button,
-                  interactionSource = interactionSource,
-                  indication = ripple(bounded = true),
-                  onClick = {
-                    clickEvent()
-                    onClick()
-                  },
-                  onLongClick = {
-                    clickEvent()
-                    onLongClick()
-                  },
-                  onLongClickLabel = onLongClickLabel,
-                )
+                if (onLongClick != null) {
+                  Modifier.combinedClickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    interactionSource = interactionSource,
+                    indication = ripple(bounded = true),
+                    onClick = {
+                      clickEvent()
+                      onClick()
+                    },
+                    onLongClick = {
+                      clickEvent()
+                      onLongClick()
+                    },
+                    onLongClickLabel = onLongClickLabel,
+                  )
+                } else {
+                  Modifier.clickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    interactionSource = interactionSource,
+                    indication = ripple(bounded = true),
+                    onClick = {
+                      clickEvent()
+                      onClick()
+                    },
+                  )
+                }
               } else {
                 Modifier
               },
@@ -275,5 +320,6 @@ fun AdaptiveControlsContainer(
         )
       }
     }
+  }
   }
 }

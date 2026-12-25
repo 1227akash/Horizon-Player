@@ -45,7 +45,8 @@ enum class PlayerButton(
   VERTICAL_FLIP(Icons.RoundedFilled.Flip),
   AB_LOOP(Icons.RoundedFilled.Repeat),
   CUSTOM_SKIP(Icons.RoundedFilled.FastForward),
-  BACKGROUND_PLAYBACK(Icons.RoundedFilled.Headset),
+  BACKGROUND_PLAYBACK(Icons.RoundedFilled.MusicCast),
+  AUDIO_MODE(Icons.RoundedFilled.MusicVideo),
   AMBIENT_MODE(Icons.RoundedFilled.BlurOff),
   POST_PROCESSING(Icons.RoundedFilled.PostProcessing),   // lens aperture + sparkle
   BATTERY_SAVER(Icons.RoundedFilled.Bolt),
@@ -53,6 +54,8 @@ enum class PlayerButton(
   EQUALIZER(Icons.RoundedFilled.Equalizer),
   SCOPES(Icons.RoundedFilled.Mystery),
   PLAYLIST(Icons.RoundedFilled.PlaylistPlay),
+  SHARE(Icons.RoundedFilled.Share),
+  DOWNLOAD(Icons.RoundedFilled.Download),
   NONE(Icons.RoundedFilled.Bookmarks),
 }
 
@@ -97,6 +100,7 @@ fun getPlayerButtonLabel(button: PlayerButton): String =
     PlayerButton.AB_LOOP -> stringResource(R.string.btn_label_ab_loop)
     PlayerButton.CUSTOM_SKIP -> stringResource(R.string.btn_label_custom_skip)
     PlayerButton.BACKGROUND_PLAYBACK -> stringResource(R.string.btn_label_background_playback)
+    PlayerButton.AUDIO_MODE -> stringResource(R.string.btn_label_audio_mode)
     PlayerButton.AMBIENT_MODE -> stringResource(R.string.btn_label_ambient)
     PlayerButton.POST_PROCESSING -> stringResource(R.string.btn_label_post_processing)
     PlayerButton.BATTERY_SAVER -> stringResource(R.string.btn_label_battery_saver)
@@ -104,6 +108,8 @@ fun getPlayerButtonLabel(button: PlayerButton): String =
     PlayerButton.EQUALIZER -> stringResource(R.string.btn_label_equalizer)
     PlayerButton.SCOPES -> stringResource(R.string.btn_label_scopes)
     PlayerButton.PLAYLIST -> stringResource(R.string.ui_playlist)
+    PlayerButton.SHARE -> "Share"
+    PlayerButton.DOWNLOAD -> "Download"
     PlayerButton.NONE -> stringResource(R.string.btn_label_none)
   }
 

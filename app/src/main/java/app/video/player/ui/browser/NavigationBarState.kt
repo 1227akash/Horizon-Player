@@ -52,6 +52,7 @@ object NavigationBarState {
   // browser layout can adapt when the mini player is on screen).
   var isMiniPlayerVisible: Boolean by mutableStateOf(false)
   var isAllMediaTabActive: Boolean by mutableStateOf(false)
+  var isHomeTabActive: Boolean by mutableStateOf(true)
 
   var allMediaTabRequestId: Long by mutableStateOf(0L)
     private set
@@ -62,6 +63,22 @@ object NavigationBarState {
 
   fun clearAllMediaTabRequest() {
     allMediaTabRequestId = 0L
+  }
+
+  var tabSwitchRequestId: Long by mutableStateOf(0L)
+    private set
+
+  var tabSwitchRequestTarget: String? by mutableStateOf(null)
+    private set
+
+  fun requestTabSwitch(tabName: String) {
+    tabSwitchRequestTarget = tabName
+    tabSwitchRequestId = System.currentTimeMillis()
+  }
+
+  fun clearTabSwitchRequest() {
+    tabSwitchRequestId = 0L
+    tabSwitchRequestTarget = null
   }
 
   internal var miniPlayerConnectionEnabled: Boolean by mutableStateOf(false)

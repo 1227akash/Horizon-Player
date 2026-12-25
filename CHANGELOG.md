@@ -2,6 +2,281 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
+## 1.5.9
+
+### 🎧 USB DAC & Audio Fixes
+- **Dedicated USB DAC Auto-Detection:** Restricted `UsbDacMonitor` to `AudioDeviceInfo.TYPE_USB_DEVICE` only so normal USB-C earphones and adapters (`TYPE_USB_HEADSET`) no longer auto-enable **Bit-Perfect Audio**, and persisted `bitPerfectAutoEnabled` so Bit-Perfect resets cleanly on startup if the DAC was unplugged while the app was closed.
+- **Clear Voice Bit-Perfect Toast Hint:** Updated `PlayerViewModel.setClearVoiceEnabled()` and `AudioTracksSheet` to always show a `Toast` hint (`"Disable Bit-Perfect Audio to use Clear Voice"`) when Clear Voice is blocked by Bit-Perfect Mode or toggled ON/OFF.
+
+### 🛠️ Build & CI
+- **Unified NDK Version:** Pinned `ndkVersion = "28.0.13004108"` in `audio/decent-usb-audio-driver/build.gradle.kts` to match `:app` and prevent duplicate NDK downloads in CI.
+
+## 1.5.8
+
+### 🎧 Audio Analysis & Spectrogram
+- **Audio Analysis & Spectrogram:** Added full PCM decoding and FFT frequency analysis (`AudioSpectrogramAnalyzer`) inside **Audio information** (`AudioPropertiesSheet`), featuring **Analyze audio**, **Compare a file**, **Sample peak / RMS / Peak-to-RMS / Full-scale sample count**, per-channel **Spectrogram** tabs (`Channel 1` / `Channel 2`), **Save spectrogram** (PNG to `Pictures/HorizonPlayer`), precomputed FFT lookup tables, and smooth spring/crossfade animations.
+
+### 🎬 Video Player, Battery, Thermals & Refresh Rate
+- **Battery Saver & Always-Cool Thermal Mode:** Fixed `batterySaver` state conflicts with `autoBatterySaver` and manual toggles, added **Always-Cool Thermal Mode** (default OFF in **Settings → Decoder**) with continuous `ThermalMonitor` protection, paused `glsl-shaders`, disabled `dither-depth` / `temporal-dither`, set `tone-mapping=clip`, capped `vd-lavc-threads=2`, fixed `demuxer-readahead-secs` (`10s`), and added reliable `Toast` hints when toggling Battery Saver or Always-Cool Thermal Mode.
+- **Lowest Display Refresh Rate in Player:** Automatically switches Video Mode and Audio Mode (`PlayerActivity`) to the lowest supported display refresh rate (e.g. `60 Hz` instead of `120 Hz`) using `CHANGE_FRAME_RATE_ALWAYS` on Android 12+ and `preferredDisplayModeId`, while keeping `120 Hz` in `MainActivity` browsing.
+- **Keep-Screen-On Reliability Fix:** Updated `PlayerActivity.updateKeepScreenOn()` to set both `player.keepScreenOn` and `FLAG_KEEP_SCREEN_ON`, verify the live `PlaybackSession` pause state, and re-sync on resume, window focus, and PiP transitions so devices do not auto-lock while watching movies.
+- **Night Warm Tint & Dim Screen on Long Pause:** Added **Night Warm Tint** (eye-comfort warm amber overlay) and **Dim Screen on Long Pause** (hides controls and dims to an OLED-friendly overlay after 15s while paused) in the player **More** sheet.
+- **Performance, Animations & Cleanup:** Offloaded DAC/hardware route probing (`PlaybackFormatBadgeRow`) to `Dispatchers.IO`, removed `runBlocking` in `SongPlayCountTracker`, added `AnimatedContent` / `animateContentSize` to `PlaybackMediaInfoSheet` and `PlaybackFormatBadgeRow`, resolved Kotlin compilation warnings, and completely removed Motion Smoothing and Per-Folder Playback Rules.
+
+### 📺 YouTube
+- **Members-Only Video Badge:** Added `Members only` badge detection (`metadataBadgeRenderer`, `thumbnailBadgeViewModel`, and `lockupMetadataViewModel` `metadataRows` `badgeViewModel`) and `MeeTubeMembersOnlyBadge` tags across YouTube cards, rows, and detail sheets.
+
+## 1.5.7
+
+### 🎧 Audio & Music Library
+- **1-Tap Clear Voice (Dialogue Focus — Separate Video & Audio):** Added independent 1-tap **Clear Voice (Dialogue Focus)** toggles for Video Player (`video_clear_voice_enabled`) and Audio Player (`audio_clear_voice_enabled`) in the player **More** sheet, **Audio** sheet, and **Settings → Audio**, focusing on the speech band (`280 Hz – 6.5 kHz`) with vocal presence boost and dialogue compression (automatically bypassed in **Bit-Perfect Audio** mode).
+- **Loudnorm, Crossfeed, Balance & AutoEQ:** Added gapless playback, EBU R128 loudness normalization (`loudnorm`), headphone crossfeed, channel balance (managed cleanly in `PlaybackSession`), AutoEQ `.txt` parametric EQ import, per-output audio profiles, and `af` filter-graph deduplication to avoid audible hiccups.
+- **Cue Sheets, Tag Editor, Smart Playlists & Insights:** Added `.cue` sheet chapter parsing (including `content://` URI resolution and chapter badges), **Edit Tags** on single-song selection in Songs/Favorites (persisted via `SongTagOverrides`), smart playlists, and a Music Listening Insights stats card.
+
+### 🎬 Video Player, Subtitles, Casting & Polish
+- **OpenSubtitles REST API v1:** Added built-in OpenSubtitles search, download, and API key settings.
+- **DLNA / UPnP Casting:** Added zero-dependency DLNA/UPnP discovery (with multicast permissions, Wi-Fi lock, and interface binding) and media casting from both Video and Audio players.
+- **Car Mode, Gesture Macros & Widget:** Added **Car / Driving Mode** (with smooth reduced-motion-aware `AnimatedVisibility`), custom gesture macros, a **Continue Watching** home-screen widget, encrypted backup/restore, and Android Auto support.
+- **Equalizer UI & Animation Fixes:** Fixed overlapping text/chips in `EqualizerSheet` **Tone** and **Bands** tabs, and added smooth `animateContentSize` / `AnimatedVisibility` transitions across `MoreSheet`, `DlnaCastDialog`, `EqualizerSheet`, and `AudioPlayerControls`.
+
+### 📺 YouTube & Stream Reliability
+- **Endless Radio, Swipe-to-Queue & Commute Cache:** Added **Start Endless Radio** (`RD...` Mix queue) in YouTube and YouTube Music, **Skip Non-Music Intro/Outro** (`music_offtopic`), zero-relayout **Swipe-to-Queue** (`Play Next` / `Add to Queue`), **Instant Switch: Video ↔ Lyrics/Art**, and **Commute / Offline Queue Preloader**.
+- **Playback & Stream Fixes:** Restored inline HLS `#EXT-X-MEDIA` variants so live YouTube streams include audio, prevented live streams from auto-closing on live-edge EOF, fixed direct/redirected online stream link playback, fixed YouTube Music HTTP 403 chunking with JioSaavn fallback and verification troubleshooting hints, updated `mpvlib` to `1.1.11.5`, and guarded `onActivityResult` against null system `Bundle` NPEs.
+
+## 1.5.6
+
+### 🐛 Bug Fixes
+- **Android 8.x `AnimatedImageDrawable` Crash Fix:** Changed `rememberMotionArtworkDrawable` and `MotionArtworkImage` to use `Drawable` instead of `AnimatedImageDrawable` in their signatures, and isolated `ImageDecoder` / `AnimatedImageDrawable` inside a `@RequiresApi(Build.VERSION_CODES.P)` helper (`MotionArtworkApi28`) so ART on Android 8.0/8.1 (API 26–27) no longer throws `NoClassDefFoundError`.
+
+### 📚 Docs & Website
+- Updated `README.md` and the GitHub Pages website (`docs/index.html`) with the `standard` (Vulkan + GLES, Android 9.0+) vs `noVulkan` (OpenGL ES, Android 8.0+) release variants, dedicated No-Vulkan download card, and separate standard/no-vulkan GitHub release asset matching.
+
+## 1.5.5
+
+### ✨ Compatibility & Releases
+- **No-Vulkan (`noVulkan`) Flavor for Android 8.x:** Added an OpenGL ES-only `noVulkan` product flavor (`minSdk = 26`, using `mpvlib-no-vulkan:1.1.8.9`) that removes Vulkan 1.1 symbols (such as `vkGetPhysicalDeviceQueueFamilyProperties2`) so older Android 8.0/8.1 devices (including 32-bit `armeabi-v7a` head units) run cleanly without linker crashes.
+- **Vulkan-Enabled (`standard`) Android 9.0+ Guardrails:** Raised `standard` flavor `minSdk` to `28` (Android 9.0+), guarded `FastThumbnails` against `LinkageError`, and updated the README badge to `Android 9.0+`.
+- **Dual-Flavor CI & Release Builds:** Updated GitHub Actions CI and release workflows to build and publish both `standard` (Vulkan) and `no-vulkan` (OpenGL ES) APKs across `universal`, `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64`.
+
+## 1.5.4
+
+### 🐛 Bug Fixes
+- **YouTube Download Direct-Stream Fallback:** Bypassed HLS-only cached and fast-path (`VISIONOS`) stream results when resolving YouTube downloads (`openDownloadPicker`, `quickDownloadVideo`, and `YouTubePlayerDownloadController`) so resolution falls back to PoToken, authenticated, `ANDROID_VR`, `WEB`, and mirror clients for direct downloadable MP4/WebM/audio streams.
+- **Downloaded Video Playback Crash Fix:** Added `Intent.FLAG_ACTIVITY_NEW_TASK` in `MediaUtils` (`startPlayerActivity`, `playFiles`, and `shareVideos`) whenever `context` is not an `Activity`, fixing the `AndroidRuntimeException` crash when launching downloaded YouTube videos or sharing from non-Activity contexts.
+
+## 1.5.3
+
+### 🎵 Lyrics Rendering & Sync Fixes
+- **Zero-Blur Lyrics & Letter-Wave Karaoke:** Replaced inactive-line blur in `LyricsView` with a crisp opacity and scale hierarchy, added a per-glyph Letter Wave lift/scale/fill renderer (`LyricsWaveRenderer`) for word-synced lyrics, and added a smooth vertical descending gradient wipe for line-synced LRC lines.
+- **Borderless Audio Lyric Strip & Sync Lock:** Updated `AudioPlayerControls` to use a borderless, horizontally edge-faded karaoke strip with `WaveKaraokeLineText`, removed the forward-only `maxOf` clock lock in `rememberSmoothedPositionMs`, and derived the active line cursor directly from the smoothed playback clock so line switches and word fills stay in sync.
+
+### 🎧 Audio Player, USB DAC & Media Controls
+- **USB DAC Userspace Driver & Mixer Bypass:** Added a USB DAC userspace driver, bit-perfect mixer bypass, and direct audio output fixes.
+- **Audio Player Layout & Dynamic Island Close Slot:** Consolidated secondary Audio Player actions into a three-dot menu, refined cover art fade, Now Playing pill, Queue/Lyrics button placement, and an animated dynamic Sleep Timer pill, and reserved Previous/Next `MediaSession` transport slots so the Close (`✕`) button stays on the right side of media controls.
+- **Updated Defaults:** Set default navigation bar style to **Full Navigation Bar (Glow)**, default video seekbar style to **Thick**, and **YouTube back button & Back to close app** to **Off**.
+
+### 📺 YouTube Hub & Stream Recovery
+- **Open YouTube Links by Default:** Added `ACTION_VIEW` deep-link filters on `PlayerActivity` for `youtube.com`, `www.youtube.com`, `m.youtube.com`, `music.youtube.com`, `youtu.be`, and `youtube-nocookie.com` so external YouTube links can open directly in the app.
+- **Subscriptions Picker Sheet & Unsubscribe:** Replaced the horizontal Subscriptions channel strip with a top-bar **Subscriptions** button that opens a searchable bottom sheet with **All Subscriptions**, animated channel rows (`animateItem`), and one-tap **Unsubscribe** buttons.
+- **403 Stream Recovery, Animations & UI Refinements:** Added YouTube HTTP 403 stream recovery, moved YouTube Playlist actions into an always-visible FAB menu, removed the YouTube entry confirmation dialog, disabled sub-category swipe gestures with directional slide/fade transitions and animated filter headers, and restricted video Share to YouTube items.
+
+## 1.5.2
+
+### 🐛 Bug Fixes & Playlist Improvements
+- **MediaSession Track Title Protection:** Prevented opaque stream/hash `media-title` values from overwriting the actual track title in `MediaSession`.
+- **Playlists Tab FAB:** Always show the Playlists tab floating action button even when the Quick Play FAB is disabled.
+- **Offline Audio Playlist Import/Export:** Added M3U/M3U8 and JSON playlist import/export support to the offline audio player.
+
+## 1.5.1
+
+### 🐛 Play/Pause & Touch Responsiveness Fixes
+- **Non-Blocking Inline Toasts:** Replaced `com.dokar.sonner.Toaster` in `AppToastHost` with an inline bottom-center overlay so switching between Video and Audio modes (or showing any toast) no longer opens a full-screen `Pop-Up Window` that intercepts taps and gestures for ~3.7 seconds.
+- **Reliable Play/Pause & Gestures:** Moved `PlayerViewModel.pauseUnpause()` off the shared single-threaded `playbackStateDispatcher` onto `Dispatchers.IO` so Play/Pause and double-tap actions never stall behind background playback state work, and disabled tooltips inside `AudioPlayerControls` (`LocalAppTooltipsEnabled = false`) alongside `PlayerControls` and `LiquidButton` tap-handling fixes.
+
+### ⚡ Compose UI & Scroll Smoothness
+- **Reduced Recomposition Scope:** Read `PlayerControls` overlay/vignette fade states inside `graphicsLayer` / `drawBehind`, moved `GestureHandler` `time-pos`/`duration`/volume/brightness reads inside gesture loops (and removed `isVerticalGestureActive` from `pointerInput` keys), isolated `MiniPlayer` audiobook elapsed-time reads, and moved `CinematicHorizonHub` VU meter updates into `Canvas`.
+- **Zero-Relayout Swipes & Cached Brushes:** Replaced `.offset` / `.absoluteOffset` with `.graphicsLayer { translationX = ... }` in `AudioPlayerControls`, `MiniPlayer`, and `HeroSpotlightCard`; hoisted/cached gradient `Brush`es and shapes in `CardOverlay`, `MainScreen`, `AudioPlayerControls`, and `AppToastHost`; added `contentType` across `MusicLibraryContent` and `UpNextPlaylistContent`; and replaced O(N) `savedVideos.any` scans in `YouTubeTabScreen` playlist details with a `HashSet`.
+
+### ✨ Added Missing Area Animations (Reduced-Motion Aware)
+- **Browser & Lists:** Added `AnimatedVisibility` to `AppToastHost` toasts, `ExpandableCard` bodies, and `PlaylistDetailScreen` FAB / M3U filter row; added `Crossfade` for `MainTab.MUSIC` provider switching, `YouTubeViewMode` switching, and `BentoMediaThumbnail` loading; wired `appPressFeedback` onto `FloatingSearchButton`, non-glass `CustomControlButton`, and `MusicLibraryContent` grid cards; and added `mediaItemMotion()` to `CinematicHorizonHub` rails, `YouTubeTabScreen`, `PlaylistDetailScreen`, and `MusicLibraryContent` carousel/detail sheets.
+- **Player & Sheets:** Added `AnimatedContent` transitions for `AudioPlayerControls` in-place lyrics/artwork switching, `DualPaneSidePanel` tabs, and `EqualizerSheet` mode switching; enabled `Modifier.animateItem()` in `UpNextPlaylistContent`; and gated `AmbientSheet`, `PostProcessingSheet`, `AudioPlayerControls`, and `YouTubeTabScreen` `topBarReveal` transitions with `AppMotion.shouldReduceMotion()` / `playerReducedMotion()`.
+
+## 1.5.0
+
+### 🎵 YouTube Music Recognition & High-Quality Audio
+- **Built-In Music Recognition (Identify Song):** Added Shazam-style acoustic audio fingerprinting (`YouTubeMusicRecognizer`) directly inside YouTube Music from the top bar and search bar (`GraphicEq`), featuring animated state transitions, staggered pulsing microphone waves, widened match dialog with cover art + track details, one-tap YouTube Music playback, and zero-allocation STFT peak spreading.
+- **JioSaavn 320 kbps Audio Toggle:** Added a **JioSaavn 320 kbps audio (YouTube Music)** option in YouTube Settings that matches YouTube Music tracks against JioSaavn for 320 kbps AAC playback (with strict title, artist, duration, and qualifier checks, bounded TTL caching, and upcoming-queue prefetching) and automatically falls back to YouTube if unavailable.
+- **High-Quality YouTube Audio Without Premium:** Added a **High quality YouTube audio (Opus)** option (enabled by default) in YouTube Settings that prioritizes YouTube's highest-bitrate Opus streams (probing `ANDROID_VR` when needed) instead of defaulting to 128 kbps AAC.
+- **Liquid Glass MiniPlayer, Tablet Controls & Compact Channels:** Updated the floating `MiniPlayer` bar to match the floating navigation bar's width, reduced mobile vertical gap, and Liquid Glass refraction/rim, fixed landscape/tablet side-by-side placement without navbar overlap, added a frosted tablet transport pill (`Previous` / progress-ring `Play/Pause` / `Next` + `Close`), compacted the Subscriptions channel pills, and simplified **Playlist** / **Download** headers.
+
+### 📺 YouTube Chapters, Downloads & Subscriptions
+- **YouTube Chapters & Watch Sheet Upgrades:** Added visual YouTube **Chapters** support in Watch Details (`MeeTubeChaptersCard`) and the player Chapters sheet with direct chapter jump-to-play, plus full chapter hydration during playback handoff.
+- **Per-Page View Modes & Redesigned Vaults:** Made **Grid**, **List**, and **Card** layout modes independent per YouTube category (**Subscriptions**, **Playlist**, **Saved**, **History**, **Download**), redesigned **Playlist Vault** and **Offline Downloads**, added **Card** mode for Playlists, and restored the **Play next** (`+`) queue action on YouTube Music rows.
+- **Download Resolution Picker & Pause/Resume:** Added a direct quality/resolution picker popup when tapping the download button on video cards, plus **Pause / Resume** controls for active YouTube downloads.
+- **Sticky Subscriptions Strip & Clear Subscriptions:** Fixed the Subscriptions channel bar jumping back to `All` when filtering a channel (keeping it mounted during loading/errors alongside a one-tap **All** pill), and added a **Clear Subscriptions** button with confirmation inside **YouTube Options**.
+
+### 💬 Subtitles & YouTube Playback
+- **Disable YouTube Subtitles Toggle:** Added a **Disable YouTube subtitles** switch in **YouTube Options** to keep YouTube subtitles turned off by default while keeping caption tracks attached so you can still turn them on manually from the player's **Subtitles** sheet (preserving manual selections across pause/resume).
+- **Tighter Subtitle Line Spacing & Slider:** Tightened the default vertical gap between wrapped subtitle lines (`sub-line-spacing` default `-8`), added a live **Line spacing** slider (`-40` to `+40`) in **Subtitle Settings → Typography** (respecting `mpv.conf` overrides and typography Reset), and stripped spurious blank/invisible spacer lines from YouTube VTT/XML subtitle cues.
+
+### 🧭 Press-and-Hold Tooltips & UI Fixes
+- **App-Wide Hold Tooltips:** Added press-and-hold tooltip bubbles across player controls, top bars, sheets, and library screens showing what each button taps and long-presses do.
+- **Audio Player Bar Layout & Control Cleanup:** Fixed `TooltipBox` layout weight forwarding so **Repeat**, **Speed**, **Sleep Timer**, **Next**, and **Dislike** stay balanced inside `AudioPlayerControls` (both local and YouTube audio), removed the duplicate inline chapter pill in video controls, and removed the **Lyrics** button from the video player's **More** sheet.
+
+### ⚡ Stream Resolution, Bit-Perfect Audio & Optimization
+- **Resilient YouTube Stream Resolution:** Added `base.js` `signatureTimestamp`/`signatureCipher` decoding (`YouTubePlayerCipherHelper`), `&pot=` PoToken propagation onto CDN URLs, `WEB_EMBEDDED_PLAYER` / Safari HLS / `ANDROID_VR` fallbacks, and stale session/PoToken reset on **Retry** after network verification checks.
+- **Bit-Perfect USB DAC & Network Hardening:** Added dynamic PCM format-change handling in `BitPerfectLocalAudioPlayer`, clean USB DAC auto-enable/disable tracking in `UsbDacMonitor`, strict HTTPS enforcement for non-local/public servers (`ServerUrlUtils` / `SharedHttpClient`), stricter range validation & FIFO eviction in `YouTubeStreamProxy`, and foreground-service startup timing fixes.
+- **Speed, Memory & UI Smoothness:** Replaced chunked avatar fetch barriers with concurrent semaphore streaming, enabled compact JSON persistence (`encodeDefaults = false`), skipped redundant disk cache sorting under budget, added Compose `contentType` and shape memoization across YouTube Music/Playlist feeds, and added a resume cooldown to background storage scans.
+
+## 1.4.4
+
+### 🐛 UI & Accidental-Touch Fixes
+- **Dislike Confirmation Prompt:** Added a **Dislike track?** confirmation dialog in `InAppMusicPlayer` when disliking a track so accidental taps next to the **Next** button won't immediately dislike and skip the song (tapping an already-disliked track still undoes the dislike directly).
+- **Tighter YouTube Music Mood-Chip Spacing:** Removed the extra blank gap between the YouTube Music mood filter chips and the **Liked music** / home shelves and tightened chip vertical spacing.
+
+## 1.4.3
+
+### 🐛 Playback, Call & Queue Fixes
+- **Reliable Auto-Pause on Calls (Foreground, PiP & Background):** Fixed Picture-in-Picture sessions ignoring `AUDIOFOCUS_LOSS_TRANSIENT` as a detached-service handoff, attached `PlaybackCallMonitor` immediately on cold player launch, and expanded zero-permission call detection (`AudioPlaybackCallback` voice/ringtone streams and communication-device updates alongside `OnModeChangedListener`) so YouTube Music, YouTube Video, and local media pause cleanly when making or receiving calls.
+- **Queue Advance & Unique List Keys:** Preserved background/detached queue auto-advance cleanly and matched playlist queue updates by `queueEntryId` to prevent duplicate `LazyColumn` key crashes.
+- **Cleaner Portrait Transport Controls:** Placed YouTube Like/Dislike controls beside Previous/Next skip controls and expanded portrait button sizes with tighter horizontal spacing for easier one-handed control.
+
+### 🎵 YouTube Music, Search & Library
+- **Like/Dislike Controls & Disliked Section:** Added YouTube Music like/dislike recommendation actions directly inside `InAppMusicPlayer`, routed YouTube likes/playlists cleanly into the YouTube tab, and added a **Disliked** filter next to **Saved** so disliked tracks can be viewed and restored anytime.
+- **Live Search Suggestions:** Added real-time search suggestions in the YouTube search bar.
+
+### ⚡ Memory, Battery & Network Optimization
+- **Efficiency & Scroll Pass:** Reduced bitmap/image memory usage and background battery wakeups, optimized options-sheet and feed scrolling, streamlined YouTube network & stream proxy paths, and trimmed unused bundled shader/icon assets for a smaller APK.
+
+## 1.4.2
+
+### 📺 YouTube Watch Sheet Polish
+- **Share Button in Video Watch Sheet:** Replaced the **Ad-Free Stream** / SponsorBlock status pill in `MeeTubeWatchSheet` with a direct **Share** pill button alongside **Save**, **Playlist**, and **Download**, letting you share YouTube video links straight from the Watch Details sheet (while SponsorBlock auto-skip continues running seamlessly during playback).
+
+## 1.4.1
+
+### 🐛 UI Bug Fixes
+- **Removed Duplicate Landscape Share & Download Buttons:** Fixed the landscape player bottom-right row re-adding automatic unconfigured buttons (such as **Share** and **Download**) that were already shown in the top-right bar, keeping each quick action in a single place.
+- **Cleaner Floating Disc MiniPlayer:** Removed the extra floating **Switch to Video** circle button next to the compact circular disc `MiniPlayer`, leaving just the clean spinning artwork disc (while keeping Video ↔ Audio switching inside the player controls and `InAppMusicPlayer`).
+
+## 1.4.0
+
+### 🎵 YouTube Music Hub
+- **Full YouTube Music Browsing:** Added a dedicated InnerTube-powered **YouTube Music** experience inside the YouTube **Music** category with **Quick Picks**, **Liked Music** from your signed-in account, mood & genre filter chips, artist/album/playlist collection views, categorized Music Search, and continuous paginated loading.
+
+### ⚡ Faster Stream Loading & Smooth Animations
+- **Faster Ad-Free Stream Resolution:** Eliminated duplicate `/next` metadata requests, pre-warmed `visitorData` (and reused it across InnerTube responses), and decoupled **SponsorBlock**, descriptions, related videos, and caption fallbacks so **Play** and quality chips appear much sooner.
+- **Smooth Track & Sheet Transitions:** Added smooth Next/Previous track transitions across the Audio Player, Video Player (both portrait and landscape title pills), and `MiniPlayer` (artwork crossfades + sliding titles), plus crisp transitions across the **YouTube** tab, **YouTube Music** hub navigation, `MeeTubeWatchSheet`, and floating `MiniPlayer` badges.
+
+### 🔄 Playback, Navigation & Reliability
+- **YouTube Playlist & Audio Handoff Fixes:** Fixed playlist music playback transitions into the `MiniPlayer` and `InAppMusicPlayer` sheet, plus Home Audio & Recently Played card audio-mode playback.
+- **Smart Reopen to YouTube Tab:** When closing and reopening the app while background YouTube video or music playback is active, Horizon Player now opens directly to the **YouTube** tab (and **Music** category for audio tracks) instead of resetting to Home.
+- **Auto-Reveal Top Bar When Scrolling Stops:** Updated the auto-hiding YouTube top bar so that after scrolling down hides it, it automatically slides back into view ~0.5 seconds after scrolling and flinging stop (while still revealing immediately when swiping down).
+
+## 1.3.3
+
+### 📺 YouTube Navigation & Controls
+- **YouTube Back Button & Exit Toggle:** Added a **YouTube back button & Back to close app** switch inside **YouTube Options** (`ON` by default). When enabled, entering the YouTube tab hides the bottom navigation bar, shows the top-left `←` button to return Home, and closes the app when pressing system Back from the YouTube root; turning it `OFF` restores the bottom navigation bar and standard tab Back behavior.
+
+## 1.3.2
+
+### 📺 YouTube Layout & Browsing Improvements
+- **2-Column Phone Grid Fix:** Fixed YouTube **Grid** view on phones by using a 2-column grid (`GridCells.Fixed(2)`) below `600dp` width while preserving adaptive multi-column grids (`245.dp`) on tablets.
+- **Auto-Hiding Top Bar & Hidden Bottom Navigation:** Hid the bottom navigation bar while inside the YouTube tab (with `← YouTube` back navigation + system Back return to Home) and added a smooth scroll-collapsible top bar that hides when scrolling down and reveals when swiping down.
+- **Cleaner Header Space:** Removed `• Ad-Free` header text and country/SponsorBlock status pills (`IN` / `SB ON`) from the feed header while keeping channel-specific **`Video` / `Playlist`** filter pills.
+
+## 1.3.1
+
+### 🎛️ Player Controls Fix
+- **Top-Right Audio Mode & Video Quality Controls:** Moved the **Audio Mode** (`MusicVideo`) and **Video Quality** (`HD`) quick actions out of the bottom-right control group and set them as defaults in `top_right_controls` (`AppearancePreferences` + `PlayerControls`), keeping bottom-right playback controls uncluttered.
+
+## 1.3.0
+
+### 📺 Native Ad-Free YouTube Experience
+- **Dedicated YouTube Tab:** Added a complete ad-free YouTube browser tab with swipeable categories (**Subscriptions**, **Music**, **Playlist**, **Saved**, **History**, **Download**), default **Grid** layout (switchable across **Grid**, **List**, and **Card**), country selector, Shorts filter (`OFF` by default), and pull-to-refresh.
+- **Channel-Specific Subscriptions & Playlists:** Added an avatar strip for subscribed channels (with automatic account subscription sync, OPML/JSON import-export, and paginated channel uploads) plus a channel-specific **Video / Playlist** switcher to browse and play a channel's public playlists directly.
+- **Playlists, Music, Watch Details & Downloads:** Added paginated YouTube **Music** discovery, custom and synced account **Playlists**, Watch Details sheet with expandable descriptions, chapters, comments, manual quality selection up to **4K (2160p)** via bounded loopback HTTP proxying (`6 MiB` chunks), YouTube VTT subtitles, live HLS variants, BotGuard/WebView verification support, **SponsorBlock** auto-skip, and public folder downloads (`Download/HorizonPlayer/YouTube`).
+
+### 🔄 Seamless Video ↔ Audio Switching & Playback Reliability
+- **Instant Mode Switching:** Added seamless **Video ↔ Audio** mode switching directly inside the video player, `InAppMusicPlayer`, and floating `MiniPlayer` (using distinct **MusicCast** and **MusicVideo** icons).
+- **Reliable Handoff & Resume Sync:** Fixed `MediaPlaybackService` handoff teardown when expanding from MiniPlayer back into video, added keyframe resync on `Surface` reattachment and Home/Recents return so inter-frame VP9/H.264 playback never freezes on a black screen, preserved external adaptive audio across forward/backward seeks, and prevented `MainActivity` / `MediaPlaybackBinder` leaks.
+
+### ⚡ Tablet Smoothness, Navigation & Memory Optimizations
+- **High-Refresh & Big-Screen UI:** Enabled highest matching display refresh-rate selection (`MainActivity`), tuned tablet grid columns (`245.dp`), lighter tablet frosted blur radius (`16.dp`), single adjacent tab preloading, expanded remote image memory cache (`48 MiB`), and extended top bar frosted blur across sub-category strips.
+- **Main-Thread IO Fixes:** Removed synchronous disk/ContentResolver lookups from `ThumbnailRepository.peekThumbnailFromMemory()` and moved stale shader cleanup in `PlayerViewModel` to background I/O.
+- **Streamlined Navigation Tabs:** Merged **Movies / Videos** alongside **YouTube** customization and drag-to-reorder in Bottom Navigation preferences.
+
+## 1.2.1
+
+### ⚙️ Settings & Android 17 Frosted Depth
+- **Unified Sub-Screen Frosted Depth UI:** Applied **Android 17 Frosted Depth** styling—translucent bordered cards, unified top bars, and clean section headers—across all preference sub-screens (Appearance, Audio, Player, Decoder, Folders, Advanced, Updates, and more), regardless of the root Settings screen style.
+- **Smoother Defaults & Layout Cleanup:** Defaulted Settings screen style to **Android 17 Frosted Depth**, aligned grouped `SwitchPreference` highlight colors, updated the **Logging** (**Verbose logging** & **Dump logs**) section to use the frosted `PreferenceCard`, and moved **Navigation bar style** selection directly into top-level Preferences without duplicating it at the bottom of Appearance.
+
+### 🎵 Music & Library Polish
+- **Selectable Currently-Playing Indicator:** Added a **Currently playing indicator** preference in Audio Settings (**Frosted Pill**, **Spinning Vinyl**, **Equalizer Chip**) applied across Music tab cards and Home sound cards.
+- **Music Grid Card Alignment:** Added inner metadata padding on Music song and album grid cards so playing track titles, artists, and durations never crowd the highlighted card border.
+- **Movies & Series Improvements:** Always merged series posters with an episode list sheet on tap and eliminated the probe delay when opening Movie Details.
+
+### 🧭 Navigation Bars & MiniPlayer Fixes
+- **Matching Translucent Top & Bottom Bars:** Enabled real backdrop blur on `BrowserTopBar` across tabs, matched the full-docked bottom navigation bar's blur and frosted translucency directly to the top bar, and preserved top bar content padding in embedded folder lists.
+- **Full-Height Pushed Screens with MiniPlayer:** Removed the outer host black bottom inset strip behind the compact floating circular MiniPlayer so scrollable pushed screens such as Movie Details render edge-to-edge cleanly.
+- **Smooth Audio Player Sheet Transition:** Replaced the corner-clipped MiniPlayer-to-Audio-Player morph with a clean full-width bottom sheet slide and rounded top corners, eliminating the empty rectangular container artifact and horizontal content cropping when expanding or collapsing on phones and tablets.
+
+## 1.2.0
+
+### 🧭 Navigation Bar, Top Bar & Appearance
+- **Navigation Bar Styles & Tabs:** Added dedicated bottom tabs for **Home**, **Movies**, **Videos**, **Music**, **Stream**, and **Profile** with drag-to-reorder and per-tab toggles in Appearance Settings, plus moved search to the top bar.
+- **Full & Floating Nav Styles + Tab Glow:** Added a **Navigation Bar Style** chooser (**Floating Liquid Glass**, **Floating Tab Glow**, **Full Navigation Bar**, **Full Navigation Bar (Clean)**, **Simple**) and a **Settings Style** chooser.
+- **Rounded Frosted Top & Bottom Bars:** Styled both `BrowserTopBar` and the full docked navigation bar with matching translucent frosted surfaces, `24.dp` rounded corners, curved hairline dividers, and accent glow.
+
+### 🎬 Movies, Series & Library
+- **Redesigned Movie Details & Episode Cards:** Rebuilt `MovieDetailsScreen` with parallel metadata/progress loading, **Cinemeta** fallback, improved title matching (`WyzieMediaMatcher`), and episode cards with TMDB thumbnails, titles, descriptions, per-episode resume tracking, and a green watched badge when all episodes are completed.
+- **Swipeable Video Sub-Tabs:** Made **Folders** and **All Videos** sub-tabs swipeable inside Videos.
+
+### 🎵 MiniPlayer, Audio & Fixes
+- **Spinning Circular Disc MiniPlayer:** Redesigned `MiniPlayer` into a right-aligned spinning disc with swipe-to-dismiss and direct single-tap player launch from the **Audio Pulsing** card.
+- **Smooth Audio Transitions & Stability:** Fixed blur flicker and ghosted sheet overlap when opening/closing the in-app audio player, fixed a Liquid Glass `RectangleShape` crash, removed the home gesture hint overlay, and eliminated floating nav bar jitter.
+
+## 1.1.0
+
+### ✨ Animations & Smoothness
+- **Smooth Entrances & Transitions:** Added a 260ms fade-in when entering `MovieDetailsScreen`, a 250ms root fade-in in `PlayerActivity` to prevent first-frame blink, and a non-bouncy spring entrance for `MiniPlayer`.
+- **List, Card & Dialog Motion:** Added spring fade-in/fade-out to `mediaItemMotion()` for list items, unified `MusicLibraryContent` card press feedback with `AppMotion.Spatial` springs, and added upward lift to `appDialogEnter` plus a new `appScreenEnter` helper.
+
+### 🐛 Fixes & Polish
+- **MiniPlayer on Streaming Tab:** Fixed `MiniPlayer` staying hidden when switching from the All Media tab to the Streaming tab (`isHomeTabActive` tracking in `NavigationBarState`).
+- **Hero Card & Settings:** Removed the top status pill and `CONTINUE WATCHING` text from the Continue Watching hero card; matched Logging section horizontal padding and connected card shape to Data & Cache.
+
+### ⚡ Performance & Releases
+- **Runtime & Build Optimizations:** Expanded `baseline-prof.txt` hot paths, stripped `Log.i`/`Log.w` in release builds, disabled Jetifier, and enabled PNG crunching.
+- **Multi-ABI Release APKs:** Updated release workflow to build all 5 ABI splits (`universal`, `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`).
+
+## 1.0.9
+
+### 🎧 Bit-Perfect USB DAC & AutoEQ
+- **Bit-Perfect USB DAC Output:** Added native C++ exclusive AAudio/MMAP output (`horizonplayer_audio` with Oboe) to bypass Android AudioFlinger resampling for local lossless playback, with automatic USB DAC detection (`UsbDacMonitor`).
+- **Audio & DAC Info + Signal Path:** Added Output Device, Bit-Perfect Mode, and Signal Path details to the Audio information sheet (`AudioPropertiesSheet`) and codec badge tap dialog.
+- **AutoEQ (15-Band Parametric EQ):** Added native 15-band `ParametricEq` C++ engine, target curve selector, and searchable online headphone/IEM model picker in Audio Settings.
+
+### 🎨 UI, Search & Performance
+- **Movies & Details:** Replaced movie/episode progress seekbars with a top-right green watched checkmark; fixed landscape poster scaling in `MovieDetailsScreen`; removed duplicate duration pill in `CinematicHorizonHub`.
+- **Settings & MiniPlayer:** Constrained `MiniPlayer` width (`460.dp`) in landscape mode, added bottom `contentPadding` across all preference screens, wrapped `Dump logs` in a card, and added `Bit-Perfect`, `AutoEQ`, `Dump logs`, `Updates`, and `Wallpaper` to Settings Search.
+- **Animation Performance:** Deferred `pulseScale` reads to `Modifier.graphicsLayer` to eliminate 60/120fps recomposition jitter.
+- **Defaults:** Defaulted Battery Saver and Hide Navigation Bar Labels to `OFF`.
+
+## 1.0.8
+
+### 🎨 UI, Audio Player & Format Badges
+- **3-Column Tablet Landscape Audio Player:**
+  - Updated tablet landscape layout to `1/3` Audio Player, `1/3` Lyrics, and `1/3` Playlist side-by-side.
+- **Squircle Liquid Glass UI:**
+  - Updated video player and Liquid Glass buttons to a unified squircle/rounded-square (`RoundedCornerShape(22)` / `14.dp`) design.
+- **SVG Format Badges & Episode Progress:**
+  - Added format badges to portrait and landscape video player top controls, full `MediaInfoOps` badge probing on Continue Watching, larger `24dp` badges on Movie Details, and a bold **MP4** SVG badge.
+  - Synced episode progress bars and watched checkmarks with `PlaybackStateRepository` in **Movie Details**.
+- **Onboarding & IzzyOnDroid Readiness:**
+  - Aligned onboarding permission cards to equal height, updated launcher icons to **Aura Aperture**, and added Fastlane metadata & screenshots.
+
 ## 1.0.7
 
 ### 🎨 UI, Format Badges & Polish

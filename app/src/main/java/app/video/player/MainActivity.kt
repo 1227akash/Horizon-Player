@@ -64,6 +64,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.Alignment
@@ -175,6 +176,7 @@ open class MainActivity : AppCompatActivity() {
     openUpdateSheet = intent.getBooleanExtra("open_update_sheet", false)
     intent.removeExtra("open_update_sheet")
 
+    DeviceFormFactor.preferHighestDisplayRefreshRate(this)
     if (DeviceFormFactor.isTelevision(this)) {
       requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
     }
@@ -203,15 +205,20 @@ open class MainActivity : AppCompatActivity() {
       val enableVideoMiniPlayer by playerPreferences.enableVideoMiniPlayer.collectAsState()
       val autoPiPOnNavigation by playerPreferences.autoPiPOnNavigation.collectAsState()
       val trackListNode by PlaybackSession.propNode["track-list"].collectAsState()
+      var showRendererBuildNotice by remember { mutableStateOf(false) }
+      var deviceSupportsVulkan by remember { mutableStateOf(false) }
       val rendererNoticePreferences =
         remember { getSharedPreferences(RENDERER_NOTICE_PREFERENCES, MODE_PRIVATE) }
-      var showRendererBuildNotice by remember {
-        mutableStateOf(
-          !BuildConfig.MPV_SUPPORTS_VULKAN &&
-            !rendererNoticePreferences.getBoolean(NON_VULKAN_NOTICE_SHOWN, false),
-        )
+      if (!BuildConfig.MPV_SUPPORTS_VULKAN) {
+        LaunchedEffect(Unit) {
+          val (shouldShow, vulkanSupported) = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            val shown = rendererNoticePreferences.getBoolean(NON_VULKAN_NOTICE_SHOWN, false)
+            (!shown) to VulkanCapabilities.isDeviceSupported(this@MainActivity)
+          }
+          deviceSupportsVulkan = vulkanSupported
+          showRendererBuildNotice = shouldShow
+        }
       }
-      val deviceSupportsVulkan = remember { VulkanCapabilities.isDeviceSupported(this@MainActivity) }
 
       LaunchedEffect(
         sessionState,
@@ -537,6 +544,8 @@ open class MainActivity : AppCompatActivity() {
   private fun isCurrentMediaAudioOnly(): Boolean {
     val sessionState = PlaybackSession.state.value
     val currentItem = sessionState.currentItem ?: return true
+    if (currentItem.preferAudioMode || currentItem.mimeType?.startsWith("audio/", ignoreCase = true) == true) return true
+    if (currentItem.mimeType?.startsWith("video/", ignoreCase = true) == true) return false
 
     val ext = (currentItem.originalUri.ifBlank { currentItem.title.orEmpty() }).fileExtension()
     val mimeIsAudio = currentItem.mimeType?.startsWith("audio/", ignoreCase = true) == true
@@ -568,6 +577,7 @@ open class MainActivity : AppCompatActivity() {
   }
 
   override fun onDestroy() {
+    PermissionUtils.clearMediaAccessLauncher(mediaAccessLauncher)
     if (!isChangingConfigurations) stopPipPlayback()
     pendingPipExitResolution = false
     wasInPipMode = false
@@ -636,6 +646,19 @@ open class MainActivity : AppCompatActivity() {
           .onFailure { Log.w("LauncherIcon", "Unable to reconcile launcher aliases", it) }
       }
       app.video.player.ui.preferences.LauncherIconManager.refreshTaskIcon(this@MainActivity)
+    }
+  }
+
+  @Deprecated("Deprecated in Java")
+  override fun onActivityResult(
+    requestCode: Int,
+    resultCode: Int,
+    data: Intent?,
+  ) {
+    try {
+      super.onActivityResult(requestCode, resultCode, data)
+    } catch (e: NullPointerException) {
+      Log.w("MainActivity", "Ignored NPE during activity result delivery", e)
     }
   }
 
@@ -762,8 +785,8 @@ open class MainActivity : AppCompatActivity() {
           val targetLift = when {
             NavigationBarState.isInSelectionMode -> NavigationBarState.selectionBarClearance - spacing
             isNavBarVisible && !besideNavigation && !isDualPane ->
-              NavigationBarState.navigationBarClearance - spacing -
-                (spacing - NavigationBarState.connectedDockSpacing) * dockFraction
+              (NavigationBarState.navigationBarClearance - spacing - 6.dp -
+                (spacing - NavigationBarState.connectedDockSpacing) * dockFraction).coerceAtLeast(0.dp)
             else -> 0.dp
           }
           var lastLift by remember { mutableStateOf(targetLift) }
@@ -780,8 +803,14 @@ open class MainActivity : AppCompatActivity() {
           // Follow the measured navigation edge directly, including its alignment animation.
           val startInset = if (isDualPane) 0.dp else if (layoutDirection == LayoutDirection.Ltr) leftInset else rightInset
           val endInset = if (isDualPane) 0.dp else if (layoutDirection == LayoutDirection.Ltr) rightInset else leftInset
-          val standaloneStart = startInset + if (besideNavigation) besideStartSpacing else spacing
-          val standaloneEnd = endInset + spacing
+          val matchNavWidth = isNavBarVisible && !besideNavigation && !isDualPane
+          val mobilePillMargin = (NavigationBarState.navigationPillMaxMargin - 34.dp).coerceAtLeast(spacing)
+          val standaloneStart =
+            if (matchNavWidth) startInset + mobilePillMargin
+            else startInset + if (besideNavigation) besideStartSpacing else spacing
+          val standaloneEnd =
+            if (matchNavWidth) endInset + mobilePillMargin
+            else endInset + spacing
           val dockEnd = (maxWidth - dockStart - NavigationBarState.navbarWidth).coerceAtLeast(0.dp)
           val startSpacing = standaloneStart * (1f - dockFraction) + dockStart.coerceAtLeast(0.dp) * dockFraction
           val endSpacing = standaloneEnd * (1f - dockFraction) + dockEnd * dockFraction
@@ -801,13 +830,13 @@ open class MainActivity : AppCompatActivity() {
                 .offset(y = -miniPlayerLift)
             } else {
               Modifier
-                .align(if (isDualPane) Alignment.BottomEnd else Alignment.BottomStart)
-                .fillMaxWidth(if (isDualPane) 0.6f else 1f)
-                .windowInsetsPadding(
-                  if (isDualPane) safeInsets.only(WindowInsetsSides.End + WindowInsetsSides.Bottom)
-                  else safeInsets.only(WindowInsetsSides.Bottom),
-                )
-                .padding(start = startSpacing, end = endSpacing, bottom = spacing)
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(safeInsets)
+                .padding(
+                  start = startSpacing,
+                  end = endSpacing,
+                  bottom = spacing,
+                ).fillMaxWidth()
                 .offset(y = -miniPlayerLift)
             }
 

@@ -9,6 +9,8 @@
 
 package app.video.player.ui.browser.folderlist
 
+import app.video.player.ui.components.AppTooltipIconButton
+
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -117,6 +119,7 @@ import app.video.player.presentation.components.captureLiquidGlassBackdrop
 import app.video.player.ui.browser.components.BrowserBottomBar
 import app.video.player.ui.browser.components.rememberBrowserBottomBarBackdrop
 import app.video.player.ui.browser.components.BrowserTopBar
+import app.video.player.ui.browser.components.withoutTop
 import app.video.player.ui.browser.components.mediaItemMotion
 import app.video.player.ui.browser.components.ExpressiveScrollBar
 import app.video.player.ui.browser.components.fastScrollGlyph
@@ -177,6 +180,12 @@ object FolderListScreen : Screen {
   @OptIn(ExperimentalPermissionsApi::class, ExperimentalMaterial3Api::class)
   @Composable
   override fun Content() {
+    Content(forcedTab = null)
+  }
+
+  @OptIn(ExperimentalPermissionsApi::class, ExperimentalMaterial3Api::class)
+  @Composable
+  fun Content(forcedTab: app.video.player.ui.browser.medialibrary.MediaLibraryTabItem?) {
     val browserPreferences = koinInject<BrowserPreferences>()
     val folderViewMode by browserPreferences.folderViewMode.collectAsState()
 
@@ -185,7 +194,7 @@ object FolderListScreen : Screen {
         FolderViewMode.FileManager -> FileSystemBrowserRootScreen.Content()
         FolderViewMode.AlbumView -> MediaStoreFolderListContent()
         FolderViewMode.MediaLibrary,
-        FolderViewMode.DualHorizon -> MediaLibraryContent()
+        FolderViewMode.DualHorizon -> MediaLibraryContent(forcedTab = forcedTab)
       }
     }
   }
@@ -612,28 +621,37 @@ object FolderListScreen : Screen {
     val canBrowseSelectedFolders = BuildConfig.SCOPED_STORAGE_ONLY && includeSelectedFolders &&
       selectedTreeUris.isNotEmpty()
 
+    val onboardingCompleted by browserPreferences.onboardingCompleted.collectAsState()
+    val hasStoragePermission = permissionState.status == PermissionStatus.Granted
     var isPermissionSetupCompleted by androidx.compose.runtime.saveable.rememberSaveable {
-      androidx.compose.runtime.mutableStateOf(
-        permissionState.status == PermissionStatus.Granted || browserPreferences.onboardingCompleted.get(),
-      )
+      androidx.compose.runtime.mutableStateOf(onboardingCompleted)
     }
+    val effectiveSetupCompleted = isPermissionSetupCompleted || onboardingCompleted
 
-    // After onboarding the app is fully usable; missing storage only shows an in-place prompt.
-    LaunchedEffect(permissionState.status, isPermissionSetupCompleted) {
-      app.video.player.ui.browser.MainScreen.updatePermissionState(
-        isDenied = !isPermissionSetupCompleted,
-      )
+    LaunchedEffect(onboardingCompleted) {
+      if (onboardingCompleted) {
+        isPermissionSetupCompleted = true
+      }
     }
 
     // Update NavigationBarState synchronously when selection mode changes
     app.video.player.ui.browser.NavigationBarSelectionEffect(selectionManager.isInSelectionMode)
 
     val isNavigationPageActive = app.video.player.ui.utils.LocalNavigationPageActive.current
+
+    // After onboarding the app is fully usable; missing storage only shows an in-place prompt.
+    LaunchedEffect(isNavigationPageActive, permissionState.status, effectiveSetupCompleted) {
+      if (isNavigationPageActive) {
+        app.video.player.ui.browser.MainScreen.updatePermissionState(
+          isDenied = !effectiveSetupCompleted,
+        )
+      }
+    }
     // Measure a usable library (including empty/error/permission screens), not just first compose.
     // An offscreen pager page must not delay another destination's fully-drawn report.
     androidx.activity.compose.ReportDrawnWhen {
-      !isNavigationPageActive || !isPermissionSetupCompleted ||
-        (permissionState.status != PermissionStatus.Granted && !canBrowseSelectedFolders) ||
+      !isNavigationPageActive || !effectiveSetupCompleted ||
+        (!hasStoragePermission && !canBrowseSelectedFolders) ||
         hasCompletedInitialLoad
     }
     // The Folder tab owns its hidden-folder refresh; visiting Library must never be required
@@ -702,6 +720,7 @@ object FolderListScreen : Screen {
       val bottomBarBackdrop = rememberBrowserBottomBarBackdrop()
       val showFloatingBottomBar = selectionManager.isInSelectionMode
 
+      app.video.player.ui.browser.components.ProvideBrowserTopBarBackdrop { topBarSourceModifier ->
       Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
           modifier = Modifier.captureLiquidGlassBackdrop(bottomBarBackdrop),
@@ -736,7 +755,9 @@ object FolderListScreen : Screen {
                 )
               },
               trailingIcon = {
-                IconButton(
+                AppTooltipIconButton(
+                  tooltipTitle = androidx.compose.ui.res.stringResource(app.video.player.R.string.generic_cancel),
+                  tooltipDescription = "Close folder search",
                   onClick = {
                     internalIsSearching = false
                     internalSearchQuery = ""
@@ -958,15 +979,28 @@ object FolderListScreen : Screen {
         }
       },
       ) { padding ->
-        Box(modifier = Modifier.padding(padding)) {
-          if ((isPermissionSetupCompleted && permissionState.status == PermissionStatus.Granted) || canBrowseSelectedFolders) {
+        val topBarPadding = if (embedded) {
+          app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current
+        } else {
+          padding.calculateTopPadding()
+        }
+        androidx.compose.runtime.CompositionLocalProvider(
+          app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding provides topBarPadding,
+        ) {
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .then(if (embedded) Modifier else topBarSourceModifier)
+            .padding(padding.withoutTop()),
+        ) {
+          if ((effectiveSetupCompleted && hasStoragePermission) || canBrowseSelectedFolders) {
               if (effectiveIsSearching) {
                 // Show search results
                 Box(modifier = Modifier.fillMaxSize()) {
                   if (isSearchLoading) {
                     // Loading state
                     Box(
-                      modifier = Modifier.fillMaxSize(),
+                      modifier = Modifier.fillMaxSize().padding(top = topBarPadding),
                       contentAlignment = Alignment.Center,
                     ) {
                       CircularProgressIndicator()
@@ -977,7 +1011,7 @@ object FolderListScreen : Screen {
                       icon = Icons.RoundedFilled.Search,
                       title = stringResource(R.string.ui_no_results_found),
                       message = if (audioOnly) "No audio folders or songs match your search query" else "No folders or videos match your search query",
-                      modifier = Modifier.fillMaxSize(),
+                      modifier = Modifier.fillMaxSize().padding(top = topBarPadding),
                     )
                   } else {
                     // Show search results
@@ -1085,7 +1119,7 @@ object FolderListScreen : Screen {
                   audioOnly = audioOnly,
                 )
               }
-          } else if (isPermissionSetupCompleted) {
+          } else if (effectiveSetupCompleted) {
             app.video.player.ui.browser.states.StoragePermissionPrompt(
               onRequestPermission = { permissionState.launchPermissionRequest() },
             )
@@ -1104,6 +1138,7 @@ object FolderListScreen : Screen {
             visible = isFabExpanded.value && !quickPlayFabDirect,
             onDismiss = { isFabExpanded.value = false },
           )
+        }
         }
       }
 
@@ -1173,6 +1208,7 @@ object FolderListScreen : Screen {
           modifier = Modifier.padding(bottom = 0.dp),
         )
       }
+    }
     }
   }
 
@@ -1599,7 +1635,7 @@ private fun GridContent(
         PaddingValues(
           start = focusGutter,
           end = focusGutter,
-          top = 8.dp,
+          top = app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current + 8.dp,
           bottom = navigationBarHeight + 8.dp,
         ),
       horizontalArrangement = Arrangement.spacedBy(MediaSelectionGridGap),
@@ -1640,8 +1676,8 @@ private fun GridContent(
           isGridMode = true,
           gridRowMinHeight = with(density) { tallestContentInRow.toDp() },
           onGridContentHeightChanged = { contentHeight ->
-            // Keep each row height stable; other cards cannot shrink or remeasure it per fling.
-            if (contentHeight > (measuredRowHeights[rowIndex] ?: 0)) {
+            // Keep each row height stable; single-column mode needs no sibling synchronization.
+            if (computedColumns > 1 && contentHeight > (measuredRowHeights[rowIndex] ?: 0)) {
               measuredRowHeights[rowIndex] = contentHeight
             }
           },
@@ -1671,7 +1707,11 @@ private fun GridContent(
         modifier =
           Modifier
             .align(Alignment.CenterEnd)
-            .padding(end = 2.dp, top = 6.dp, bottom = navigationBarHeight + 6.dp)
+            .padding(
+              end = 2.dp,
+              top = app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current + 6.dp,
+              bottom = navigationBarHeight + 6.dp,
+            )
             .graphicsLayer { alpha = scrollbarAlpha },
       )
     }
@@ -1720,7 +1760,7 @@ private fun ListContent(
         PaddingValues(
           start = focusGutter,
           end = focusGutter,
-          top = 4.dp,
+          top = app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current + 4.dp,
           bottom = navigationBarHeight,
         ),
     ) {
@@ -1801,7 +1841,11 @@ private fun ListContent(
         modifier =
           Modifier
             .align(Alignment.CenterEnd)
-            .padding(end = 2.dp, top = 6.dp, bottom = navigationBarHeight + 6.dp)
+            .padding(
+              end = 2.dp,
+              top = app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current + 6.dp,
+              bottom = navigationBarHeight + 6.dp,
+            )
             .graphicsLayer { alpha = scrollbarAlpha },
       )
     }
@@ -1921,7 +1965,7 @@ private fun SearchResultsContent(
             PaddingValues(
               start = 8.dp,
               end = 8.dp,
-              top = 8.dp,
+              top = app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current + 8.dp,
               bottom = navigationBarHeight + 8.dp,
             ),
           horizontalArrangement = Arrangement.spacedBy(MediaSelectionGridGap),
@@ -1982,7 +2026,7 @@ private fun SearchResultsContent(
           PaddingValues(
             start = 8.dp,
             end = 8.dp,
-            top = 8.dp,
+            top = app.video.player.ui.browser.components.LocalBrowserTopBarContentPadding.current + 8.dp,
             bottom = navigationBarHeight + 8.dp,
           ),
       ) {

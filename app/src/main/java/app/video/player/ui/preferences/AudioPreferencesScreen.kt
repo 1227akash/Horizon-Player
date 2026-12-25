@@ -9,6 +9,8 @@
 
 package app.video.player.ui.preferences
 
+import androidx.compose.foundation.layout.height
+
 import app.video.player.ui.theme.wallpaperAwareBackgroundColor
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
@@ -48,6 +50,9 @@ import app.video.player.domain.lyrics.LyricsProvider
 import app.video.player.preferences.AudioChannels
 import app.video.player.preferences.AudioPlayerOrientation
 import app.video.player.preferences.AudioPreferences
+import app.video.player.preferences.GaplessPlaybackMode
+import app.video.player.preferences.MusicPlayingIndicatorStyle
+import app.video.player.preferences.ReplayGainMode
 import app.video.player.preferences.WavyVisualizerMode
 import app.video.player.preferences.BrowserPreferences
 import app.video.player.preferences.LyricsTranslationDisplayMode
@@ -86,9 +91,7 @@ object AudioPreferencesScreen : Screen {
     val audioAmbientMode by preferences.audioAmbientMode.collectAsState()
     val immersiveArtwork by preferences.immersiveArtwork.collectAsState()
 
-    Scaffold(
-      
-      containerColor = wallpaperAwareBackgroundColor(),
+    SettingsScaffold(
       contentWindowInsets = settingsContentWindowInsets(),
       topBar = {
         SettingsTopAppBar(
@@ -102,6 +105,7 @@ object AudioPreferencesScreen : Screen {
           rememberSettingsSearchList(AudioPreferencesScreen, MaterialTheme.colorScheme.primary)
         LazyColumn(
           state = settingsListState,
+          contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp),
           modifier =
             Modifier
               .fillMaxSize()
@@ -338,6 +342,27 @@ object AudioPreferencesScreen : Screen {
                   },
                 )
               }
+
+              PreferenceDivider()
+              val musicPlayingIndicatorStyle by preferences.musicPlayingIndicatorStyle.collectAsState()
+              ExpressivePreferenceItem {
+                ListPreference(
+                  modifier = Modifier.settingsSearchTarget(R.string.pref_audio_playing_indicator_title),
+                  value = musicPlayingIndicatorStyle,
+                  onValueChange = { style ->
+                    preferences.musicPlayingIndicatorStyle.set(style)
+                  },
+                  values = MusicPlayingIndicatorStyle.entries,
+                  valueToText = { AnnotatedString(resources.getString(it.titleRes)) },
+                  title = { Text(stringResource(R.string.pref_audio_playing_indicator_title)) },
+                  summary = {
+                    Text(
+                      stringResource(musicPlayingIndicatorStyle.titleRes),
+                      color = MaterialTheme.colorScheme.outline,
+                    )
+                  },
+                )
+              }
             }
           }
         }
@@ -426,6 +451,84 @@ object AudioPreferencesScreen : Screen {
               )
 
               PreferenceDivider()
+              val loudnormEnabled by preferences.loudnormEnabled.collectAsState()
+              SwitchPreference(
+                value = loudnormEnabled,
+                enabled = "af" !in configOwnedOptions,
+                onValueChange = { preferences.loudnormEnabled.set(it) },
+                title = { Text("EBU R128 Loudness Normalization") },
+                summary = {
+                  Text(
+                    "Normalize perceived loudness across tracks, podcasts, and YouTube using FFmpeg loudnorm",
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
+
+              PreferenceDivider()
+              val replayGainMode by preferences.replayGainMode.collectAsState()
+              ListPreference(
+                value = replayGainMode,
+                onValueChange = { preferences.replayGainMode.set(it) },
+                values = ReplayGainMode.entries,
+                valueToText = { AnnotatedString(it.title) },
+                title = { Text("ReplayGain") },
+                summary = {
+                  Text(
+                    "Use embedded ReplayGain tags (${replayGainMode.title})",
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
+              if (replayGainMode != ReplayGainMode.Off) {
+                val replayGainPreampDb by preferences.replayGainPreampDb.collectAsState()
+                ExpressivePreferenceItem {
+                  SliderPreference(
+                    value = replayGainPreampDb,
+                    onValueChange = { preferences.replayGainPreampDb.set((it * 2f).toInt() / 2f) },
+                    sliderValue = replayGainPreampDb,
+                    onSliderValueChange = { preferences.replayGainPreampDb.set((it * 2f).toInt() / 2f) },
+                    title = { Text("ReplayGain Preamp") },
+                    valueRange = -15f..15f,
+                    summary = {
+                      Text(
+                        "${if (replayGainPreampDb > 0f) "+" else ""}${"%.1f".format(replayGainPreampDb)} dB",
+                        color = MaterialTheme.colorScheme.outline,
+                      )
+                    },
+                  )
+                }
+                val replayGainPreventClipping by preferences.replayGainPreventClipping.collectAsState()
+                SwitchPreference(
+                  value = replayGainPreventClipping,
+                  onValueChange = { preferences.replayGainPreventClipping.set(it) },
+                  title = { Text("ReplayGain Prevent Clipping") },
+                  summary = {
+                    Text(
+                      "Limit gain using peak tags so loud transients do not clip",
+                      color = MaterialTheme.colorScheme.outline,
+                    )
+                  },
+                )
+              }
+
+              PreferenceDivider()
+              val gaplessPlayback by preferences.gaplessPlayback.collectAsState()
+              ListPreference(
+                value = gaplessPlayback,
+                onValueChange = { preferences.gaplessPlayback.set(it) },
+                values = GaplessPlaybackMode.entries,
+                valueToText = { AnnotatedString(it.title) },
+                title = { Text("Gapless Audio Playback") },
+                summary = {
+                  Text(
+                    gaplessPlayback.title,
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
+
+              PreferenceDivider()
               val spatialAudio by preferences.spatialAudio.collectAsState()
               SwitchPreference(
                 modifier = Modifier.settingsSearchTarget(R.string.pref_audio_spatial_title),
@@ -474,6 +577,54 @@ object AudioPreferencesScreen : Screen {
               )
 
               PreferenceDivider()
+              val bitPerfectAudio by preferences.bitPerfectAudio.collectAsState()
+              val crossfeedEnabled by preferences.crossfeedEnabled.collectAsState()
+              SwitchPreference(
+                value = crossfeedEnabled,
+                enabled = !bitPerfectAudio && "af" !in configOwnedOptions,
+                onValueChange = { preferences.crossfeedEnabled.set(it) },
+                title = { Text("Headphone Crossfeed") },
+                summary = {
+                  Text(
+                    "Blend subtle L/R channels for natural headphone staging and reduced fatigue",
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
+
+              PreferenceDivider()
+              val channelBalance by preferences.channelBalance.collectAsState()
+              SliderPreference(
+                value = channelBalance,
+                onValueChange = { preferences.channelBalance.set(it.coerceIn(-1f, 1f)) },
+                sliderValue = channelBalance,
+                onSliderValueChange = { preferences.channelBalance.set(it.coerceIn(-1f, 1f)) },
+                valueRange = -1f..1f,
+                valueSteps = 39,
+                enabled = !bitPerfectAudio && "af" !in configOwnedOptions,
+                title = { Text("Channel Balance (L / R)") },
+                summary = {
+                  val pct = (kotlin.math.abs(channelBalance) * 100f).toInt()
+                  val label =
+                    when {
+                      pct < 3 -> "Center (0%)"
+                      channelBalance < 0f -> "Left $pct%"
+                      else -> "Right $pct%"
+                    }
+                  Text(
+                    "$label — tap Reset if skewed",
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
+              if (kotlin.math.abs(channelBalance) >= 0.03f) {
+                me.zhanghai.compose.preference.Preference(
+                  title = { Text("Reset Channel Balance to Center") },
+                  onClick = { preferences.channelBalance.set(0f) },
+                )
+              }
+
+              PreferenceDivider()
               val drcEnabled by preferences.drcEnabled.collectAsState()
               SwitchPreference(
                 modifier = Modifier.settingsSearchTarget(R.string.pref_audio_drc_title),
@@ -488,6 +639,266 @@ object AudioPreferencesScreen : Screen {
                   )
                 },
               )
+
+              PreferenceDivider()
+              val videoClearVoiceEnabled by preferences.videoClearVoiceEnabled.collectAsState()
+              SwitchPreference(
+                value = videoClearVoiceEnabled,
+                enabled = "af" !in configOwnedOptions && !bitPerfectAudio,
+                onValueChange = { preferences.videoClearVoiceEnabled.set(it) },
+                title = { Text("Clear Voice — Video Player (Dialogue Focus)") },
+                summary = {
+                  Text(
+                    "Boost speech clarity and reduce low-end background rumble in Video Player",
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
+
+              PreferenceDivider()
+              val clearVoiceEnabled by preferences.clearVoiceEnabled.collectAsState()
+              SwitchPreference(
+                value = clearVoiceEnabled,
+                enabled = "af" !in configOwnedOptions && !bitPerfectAudio,
+                onValueChange = { preferences.clearVoiceEnabled.set(it) },
+                title = { Text("Clear Voice — Audio Player (Dialogue Focus)") },
+                summary = {
+                  Text(
+                    "Boost speech clarity and reduce low-end background rumble in Audio Player",
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
+
+              PreferenceDivider()
+              SwitchPreference(
+                modifier = Modifier.settingsSearchTarget(R.string.pref_audio_bit_perfect_title),
+                value = bitPerfectAudio,
+                onValueChange = { enabled ->
+                  preferences.bitPerfectAutoEnabled.set(false)
+                  preferences.bitPerfectAudio.set(enabled)
+                  if (enabled) preferences.autoEqEnabled.set(false)
+                },
+                title = { Text(stringResource(R.string.pref_audio_bit_perfect_title)) },
+                summary = {
+                  Text(
+                    "Bypass Android audio resampling for exclusive lossless playback on supported USB DACs",
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
+
+              PreferenceDivider()
+              val autoEqEnabled by preferences.autoEqEnabled.collectAsState()
+              SwitchPreference(
+                modifier = Modifier.settingsSearchTarget(R.string.pref_audio_autoeq_title),
+                value = autoEqEnabled,
+                onValueChange = { enabled ->
+                  preferences.autoEqEnabled.set(enabled)
+                  if (enabled) preferences.bitPerfectAudio.set(false)
+                },
+                title = { Text(stringResource(R.string.pref_audio_autoeq_title)) },
+                summary = {
+                  Text(
+                    "15-band parametric EQ for headphone/IEM tuning (disables Bit-Perfect mode when active)",
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
+
+              if (autoEqEnabled) {
+                val autoEqTarget by preferences.autoEqTarget.collectAsState()
+                var showTargetDialog by remember { mutableStateOf(false) }
+                val targets = remember {
+                  listOf(
+                    "AutoEQ Default (Lab Target)",
+                    "Harman Over-Ear 2018",
+                    "Harman In-Ear 2019",
+                    "Diffuse Field (IEF Neutral)",
+                    "Crinacle IEF Neutral 2023",
+                  )
+                }
+                me.zhanghai.compose.preference.Preference(
+                  title = { Text("AutoEQ Target Curve") },
+                  summary = {
+                    Text(
+                      autoEqTarget,
+                      color = MaterialTheme.colorScheme.outline,
+                    )
+                  },
+                  onClick = { showTargetDialog = true },
+                )
+
+                val autoEqModel by preferences.autoEqModel.collectAsState()
+                var showModelDialog by remember { mutableStateOf(false) }
+                me.zhanghai.compose.preference.Preference(
+                  title = { Text("Choose Headphones / IEM") },
+                  summary = {
+                    Text(
+                      autoEqModel,
+                      color = MaterialTheme.colorScheme.outline,
+                    )
+                  },
+                  onClick = { showModelDialog = true },
+                )
+                if (showModelDialog) {
+                  var query by remember { mutableStateOf("") }
+                  var models by remember { mutableStateOf<List<app.video.player.audio.autoeq.AutoEqHeadphone>>(emptyList()) }
+                  var isLoading by remember { mutableStateOf(true) }
+                  var errorMsg by remember { mutableStateOf<String?>(null) }
+                  androidx.compose.runtime.LaunchedEffect(Unit) {
+                    isLoading = true
+                    errorMsg = null
+                    app.video.player.audio.autoeq.AutoEqRepository.fetchModels()
+                      .onSuccess { models = it }
+                      .onFailure { errorMsg = it.message ?: "Failed to load AutoEQ list" }
+                    isLoading = false
+                  }
+                  val filtered = remember(query, models) {
+                    if (query.isBlank()) models.take(100)
+                    else models.filter { it.name.contains(query, ignoreCase = true) }.take(100)
+                  }
+                  androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showModelDialog = false },
+                    title = { Text("Choose Headphones / IEM") },
+                    text = {
+                      Column(modifier = Modifier.fillMaxWidth()) {
+                        androidx.compose.material3.OutlinedTextField(
+                          value = query,
+                          onValueChange = { query = it },
+                          placeholder = { Text("Search model (e.g. Bose, Moondrop, Sony)...") },
+                          singleLine = true,
+                          modifier = Modifier.fillMaxWidth(),
+                        )
+                        androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(8.dp))
+                        when {
+                          isLoading -> Text("Loading AutoEQ catalog...")
+                          errorMsg != null -> Text("Error: $errorMsg")
+                          filtered.isEmpty() -> Text("No matching models found.")
+                          else -> {
+                            androidx.compose.foundation.lazy.LazyColumn(
+                              modifier = Modifier.height(280.dp).fillMaxWidth(),
+                            ) {
+                              items(filtered.size) { index ->
+                                val item = filtered[index]
+                                androidx.compose.material3.TextButton(
+                                  onClick = {
+                                    preferences.autoEqModel.set("${item.name} (${item.source})")
+                                    showModelDialog = false
+                                  },
+                                  modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                  Text(
+                                    text = "${item.name} (${item.source})",
+                                    modifier = Modifier.fillMaxWidth(),
+                                  )
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    confirmButton = {
+                      androidx.compose.material3.TextButton(onClick = { showModelDialog = false }) {
+                        Text("Close")
+                      }
+                    },
+                  )
+                }
+                if (showTargetDialog) {
+                  androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showTargetDialog = false },
+                    title = { Text("Select AutoEQ Target") },
+                    text = {
+                      Column {
+                        targets.forEach { target ->
+                          androidx.compose.material3.TextButton(
+                            onClick = {
+                              preferences.autoEqTarget.set(target)
+                              showTargetDialog = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                          ) {
+                            Text(
+                              text = if (target == autoEqTarget) "✓ $target" else target,
+                              modifier = Modifier.fillMaxWidth(),
+                            )
+                          }
+                        }
+                      }
+                    },
+                    confirmButton = {
+                      androidx.compose.material3.TextButton(onClick = { showTargetDialog = false }) {
+                        Text("Close")
+                      }
+                    },
+                  )
+                }
+
+                val autoEqCustomPeq by preferences.autoEqCustomPeq.collectAsState()
+                val parsedCustomPeq =
+                  remember(autoEqCustomPeq) {
+                    if (autoEqCustomPeq.isBlank()) null
+                    else app.video.player.audio.autoeq.ParametricEqText.parse(autoEqCustomPeq)
+                  }
+                val peqContext = androidx.compose.ui.platform.LocalContext.current
+                val peqFileLauncher =
+                  androidx.activity.compose.rememberLauncherForActivityResult(
+                    contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+                  ) { uri ->
+                    if (uri == null) return@rememberLauncherForActivityResult
+                    val text =
+                      runCatching {
+                        peqContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                      }.getOrNull()
+                    val parsed = text?.let { app.video.player.audio.autoeq.ParametricEqText.parse(it) }
+                    if (parsed != null) {
+                      preferences.autoEqCustomPeq.set(app.video.player.audio.autoeq.ParametricEqText.format(parsed))
+                      val displayName =
+                        runCatching {
+                          peqContext.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                            if (c.moveToFirst()) c.getString(0) else null
+                          }
+                        }.getOrNull() ?: "ParametricEQ.txt"
+                      preferences.autoEqModel.set("Imported: $displayName")
+                      android.widget.Toast.makeText(
+                        peqContext,
+                        "Imported ${parsed.filters.size} PEQ bands (Preamp ${parsed.preampDb} dB)",
+                        android.widget.Toast.LENGTH_SHORT,
+                      ).show()
+                    } else {
+                      android.widget.Toast.makeText(
+                        peqContext,
+                        "Invalid AutoEQ ParametricEQ .txt file",
+                        android.widget.Toast.LENGTH_SHORT,
+                      ).show()
+                    }
+                  }
+                me.zhanghai.compose.preference.Preference(
+                  title = { Text("Import ParametricEQ (.txt)") },
+                  summary = {
+                    Text(
+                      if (parsedCustomPeq != null) {
+                        "${parsedCustomPeq.filters.size} bands active (Preamp ${parsedCustomPeq.preampDb} dB)"
+                      } else {
+                        "Load an AutoEQ / Equalizer APO ParametricEQ.txt profile"
+                      },
+                      color = MaterialTheme.colorScheme.outline,
+                    )
+                  },
+                  onClick = { peqFileLauncher.launch(arrayOf("text/plain", "text/*", "*/*")) },
+                )
+                if (parsedCustomPeq != null) {
+                  me.zhanghai.compose.preference.Preference(
+                    title = { Text("Clear Imported ParametricEQ") },
+                    onClick = {
+                      preferences.autoEqCustomPeq.set("")
+                      preferences.autoEqModel.set("None")
+                    },
+                  )
+                }
+              }
 
               PreferenceDivider()
               val ignoreAudioFocus by preferences.ignoreAudioFocus.collectAsState()
@@ -582,6 +993,81 @@ object AudioPreferencesScreen : Screen {
                   onSliderValueChange = { preferences.volumeStep.set(it.roundToInt().coerceIn(1, 10)) },
                   sliderValue = volumeStep.toFloat(),
                 )
+              }
+            }
+          }
+
+          item {
+            PreferenceSectionHeader(
+              position = PreferenceSectionPosition.Middle,
+              title = "Per-Output Audio Profiles",
+            )
+          }
+
+          item {
+            val perOutputCtx = androidx.compose.ui.platform.LocalContext.current
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+              app.video.player.audio.AudioOutputProfileManager.startMonitoring(perOutputCtx, preferences)
+            }
+            val perOutputEnabled by preferences.perOutputProfilesEnabled.collectAsState()
+            val activeRoute by app.video.player.audio.AudioOutputProfileManager.activeRoute.collectAsState()
+            PreferenceCard {
+              SwitchPreference(
+                value = perOutputEnabled,
+                onValueChange = { preferences.perOutputProfilesEnabled.set(it) },
+                title = { Text("Auto-Switch Profiles by Audio Output") },
+                summary = {
+                  Text(
+                    "Active output: ${activeRoute.label}. Automatically restores EQ and crossfeed per device type.",
+                    color = MaterialTheme.colorScheme.outline,
+                  )
+                },
+              )
+
+              if (perOutputEnabled) {
+                PreferenceDivider()
+                me.zhanghai.compose.preference.Preference(
+                  title = { Text("Save Current Settings to ${activeRoute.label}") },
+                  summary = {
+                    Text(
+                      "Saves current EQ and Crossfeed for ${activeRoute.label}",
+                      color = MaterialTheme.colorScheme.outline,
+                    )
+                  },
+                  onClick = {
+                    app.video.player.audio.AudioOutputProfileManager.saveCurrentProfile(activeRoute, preferences)
+                    android.widget.Toast.makeText(
+                      perOutputCtx,
+                      "Saved audio profile for ${activeRoute.label}",
+                      android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                  },
+                )
+
+                app.video.player.audio.AudioOutputRoute.entries.forEach { route ->
+                  val savedRaw by app.video.player.audio.AudioOutputProfileManager.preferenceFor(route, preferences).collectAsState()
+                  val saved = remember(savedRaw) { app.video.player.audio.AudioOutputProfile.deserialize(savedRaw) }
+                  if (saved != null) {
+                    PreferenceDivider()
+                    me.zhanghai.compose.preference.Preference(
+                      title = { Text("${route.label} Profile") },
+                      summary = {
+                        Text(
+                          "EQ ${if (saved.eqEnabled) "On" else "Off"} • Spatial ${if (saved.crossfeedEnabled) "On" else "Off"} (Tap to apply)",
+                          color = MaterialTheme.colorScheme.outline,
+                        )
+                      },
+                      onClick = {
+                        app.video.player.audio.AudioOutputProfileManager.applySavedProfile(route, preferences)
+                        android.widget.Toast.makeText(
+                          perOutputCtx,
+                          "Applied ${route.label} profile",
+                          android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                      },
+                    )
+                  }
+                }
               }
             }
           }

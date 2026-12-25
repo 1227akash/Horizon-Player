@@ -9,6 +9,8 @@
 
 package app.video.player.ui.player
 
+import app.video.player.data.youtube.YouTubeCaptionTrack
+import app.video.player.data.youtube.YouTubeQualityOption
 import app.video.player.utils.media.HttpUtils
 import app.video.player.utils.media.fileExtension
 import app.video.player.utils.storage.FileTypeUtils
@@ -63,6 +65,21 @@ data class PlaybackItem(
   val videoWidth: Int = 0,
   val videoHeight: Int = 0,
   val audiobook: AudiobookPlaybackInfo? = null,
+  /** Optional separate adaptive audio stream URL (e.g., 1080p YouTube video + AAC/Opus audio). */
+  val externalAudioUrl: String? = null,
+  /** Available video quality options for in-player YouTube quality switching. */
+  val youtubeQualities: List<YouTubeQualityOption> = emptyList(),
+  val selectedYoutubeQualityLabel: String? = null,
+  val youtubeAudioTracks: List<app.video.player.data.youtube.YouTubeAudioTrack> = emptyList(),
+  val youtubeCaptions: List<YouTubeCaptionTrack> = emptyList(),
+  val youtubeDescription: String = "",
+  val youtubeChapters: List<app.video.player.data.youtube.YouTubeChapter> = emptyList(),
+  /** When true, present and play the item in Audio-only mode even if video is available. */
+  val preferAudioMode: Boolean = false,
+  /** True when the item originates from YouTube Music. */
+  val isYouTubeMusic: Boolean = false,
+  /** Remembers the last video quality label while temporarily switched to YouTube Audio Only. */
+  val preferredYoutubeVideoQualityLabel: String? = null,
   /** UI identity for this queue entry; copies and moves retain it even for duplicate media. */
   val queueEntryId: Long = nextPlaybackQueueEntryId.getAndIncrement(),
 ) {
@@ -133,8 +150,18 @@ internal fun PlaybackItem.declaredMediaKind(): DeclaredPlaybackMediaKind {
 
 data class AudiobookPlaybackInfo(val bookId: Long, val trackId: Long)
 
+internal fun PlaybackItem.effectiveMediaKind(): DeclaredPlaybackMediaKind =
+  if (preferAudioMode) DeclaredPlaybackMediaKind.AUDIO else declaredMediaKind()
+
+internal fun PlaybackItem.hasAvailableVideoSource(tracks: List<TrackNode> = emptyList()): Boolean {
+  if (audiobook != null) return false
+  if (declaredMediaKind() == DeclaredPlaybackMediaKind.VIDEO) return true
+  if (youtubeQualities.any { !it.isAudioOnly }) return true
+  return tracks.any { it.isVideo && !it.isAlbumArtwork }
+}
+
 internal fun PlaybackItem.isDefinitelyAudioOnly(): Boolean =
-  declaredMediaKind() == DeclaredPlaybackMediaKind.AUDIO
+  effectiveMediaKind() == DeclaredPlaybackMediaKind.AUDIO
 
 internal enum class PlaybackVideoSelection {
   DISABLED,
@@ -142,7 +169,7 @@ internal enum class PlaybackVideoSelection {
 }
 
 internal fun PlaybackItem.videoSelection(): PlaybackVideoSelection =
-  when (declaredMediaKind()) {
+  when (effectiveMediaKind()) {
     DeclaredPlaybackMediaKind.AUDIO -> PlaybackVideoSelection.DISABLED
     DeclaredPlaybackMediaKind.VIDEO,
     DeclaredPlaybackMediaKind.UNKNOWN,
@@ -231,6 +258,69 @@ internal object PlaybackQueueReducer {
       }
 
     return rebuildShuffle(previous.copy(items = reordered, currentIndex = newCurrentIndex))
+  }
+
+  fun removeWhere(
+    previous: PlaybackQueueState,
+    preserveCurrent: Boolean = false,
+    predicate: (PlaybackItem) -> Boolean,
+  ): PlaybackQueueState? {
+    if (previous.items.isEmpty()) return null
+    val retained =
+      previous.items.withIndex().filter { (index, item) ->
+        (preserveCurrent && index == previous.currentIndex) || !predicate(item)
+      }
+    if (retained.size == previous.items.size) return null
+    if (retained.isEmpty()) return PlaybackQueueState()
+
+    val oldToNew = HashMap<Int, Int>(retained.size)
+    retained.forEachIndexed { newIndex, indexed ->
+      oldToNew[indexed.index] = newIndex
+    }
+    val nextItems = retained.map { it.value }
+
+    if (!previous.shuffleEnabled) {
+      val mappedCurrent = oldToNew[previous.currentIndex]
+      val nextCurrent =
+        mappedCurrent
+          ?: (previous.currentIndex until previous.items.size).firstNotNullOfOrNull { oldToNew[it] }
+          ?: if (previous.repeatMode == RepeatMode.ALL) 0 else -1
+      return previous.copy(
+        items = nextItems,
+        currentIndex = nextCurrent,
+      )
+    }
+
+    val remappedShuffle =
+      previous.shuffleOrder
+        .mapNotNull { oldToNew[it] }
+        .ifEmpty { nextItems.indices.toList() }
+    val currentOldMapped = oldToNew[previous.currentIndex]
+    val nextShufflePos =
+      if (currentOldMapped != null) {
+        remappedShuffle.indexOf(currentOldMapped).coerceAtLeast(0)
+      } else {
+        val nextSurvivedOld =
+          (previous.shufflePosition + 1 until previous.shuffleOrder.size)
+            .firstNotNullOfOrNull { pos -> oldToNew[previous.shuffleOrder[pos]] }
+        when {
+          nextSurvivedOld != null -> remappedShuffle.indexOf(nextSurvivedOld)
+          previous.repeatMode == RepeatMode.ALL && remappedShuffle.isNotEmpty() -> 0
+          else -> -1
+        }
+      }
+    val nextCurrent =
+      if (nextShufflePos in remappedShuffle.indices) {
+        remappedShuffle[nextShufflePos]
+      } else {
+        -1
+      }
+    return previous.copy(
+      items = nextItems,
+      currentIndex = nextCurrent,
+      shuffleOrder = remappedShuffle,
+      shufflePosition = nextShufflePos,
+    )
   }
 
   fun insertNext(

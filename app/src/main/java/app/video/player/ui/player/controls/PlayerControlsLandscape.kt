@@ -9,7 +9,18 @@
 
 package app.video.player.ui.player.controls
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.RowScope
 import app.video.player.ui.liquidglass.liquidGlassActive
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -98,34 +109,24 @@ fun TopLeftPlayerControlsLandscape(
             },
           ) {
             if (enableLiquidGlass) {
-              LiquidPillButton(
-                onClick = {
-                  if (playlistModeEnabled) {
-                    clickEvent()
-                    onOpenSheet(Sheets.Playlist)
-                  }
-                },
-                isInteractive = playlistModeEnabled,
-                height = titleHeight,
-                horizontalPadding = MaterialTheme.spacing.medium,
-              ) {
-                Text(
-                  mediaTitle ?: "",
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                  style = MaterialTheme.typography.titleMedium,
-                  modifier = Modifier.weight(1f, fill = false).playerTitleMarquee(),
-                )
-                viewModel.getPlaylistInfo()?.let { playlistInfo ->
-                  Text(
-                    " • $playlistInfo",
-                    maxLines = 1,
-                    overflow = TextOverflow.Visible,
-                    style = MaterialTheme.typography.bodySmall,
+                LiquidPillButton(
+                  onClick = {
+                    if (playlistModeEnabled) {
+                      clickEvent()
+                      onOpenSheet(Sheets.Playlist)
+                    }
+                  },
+                  isInteractive = playlistModeEnabled,
+                  height = titleHeight,
+                  horizontalPadding = MaterialTheme.spacing.medium,
+                ) {
+                  AnimatedVideoTitleRow(
+                    mediaTitle = mediaTitle,
+                    playlistInfo = viewModel.getPlaylistInfo(),
+                    playlistColor = MaterialTheme.colorScheme.onSurface,
                   )
                 }
-              }
-            } else {
+              } else {
               val titleInteractionSource = remember { MutableInteractionSource() }
 
               Box(
@@ -161,21 +162,11 @@ fun TopLeftPlayerControlsLandscape(
                           vertical = 4.dp,
                         ),
                   ) {
-                    Text(
-                      mediaTitle ?: "",
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                      style = MaterialTheme.typography.titleMedium,
-                      modifier = Modifier.weight(1f, fill = false).playerTitleMarquee(),
+                    AnimatedVideoTitleRow(
+                      mediaTitle = mediaTitle,
+                      playlistInfo = viewModel.getPlaylistInfo(),
+                      playlistColor = playerButtonContentColor(),
                     )
-                    viewModel.getPlaylistInfo()?.let { playlistInfo ->
-                      Text(
-                        " • $playlistInfo",
-                        maxLines = 1,
-                        overflow = TextOverflow.Visible,
-                        style = MaterialTheme.typography.bodySmall,
-                      )
-                    }
                   }
                 }
               }
@@ -189,40 +180,52 @@ fun TopLeftPlayerControlsLandscape(
         }
       }
 
-      val syncplayManager = org.koin.compose.koinInject<app.video.player.domain.syncplay.SyncplayManager>()
-      val syncplayState by syncplayManager.state.collectAsState()
+    }
+  }
+}
 
-      androidx.compose.animation.AnimatedVisibility(
-        visible = syncplayState.isConnected,
-        enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { -it },
-        exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically { -it },
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          modifier = Modifier.padding(start = MaterialTheme.spacing.medium, top = 8.dp),
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          Icon(
-            imageVector = Icons.RoundedFilled.CloudDownload,
-            contentDescription = null,
-            modifier = Modifier.size(14.dp),
-            tint = MaterialTheme.colorScheme.tertiary,
+@Composable
+internal fun RowScope.AnimatedVideoTitleRow(
+  mediaTitle: String?,
+  playlistInfo: String?,
+  playlistColor: Color,
+) {
+  val reduceMotion = app.video.player.ui.theme.AppMotion.playerReducedMotion()
+  AnimatedContent(
+    targetState = (mediaTitle ?: "") to playlistInfo,
+    contentKey = { it.first },
+    transitionSpec = {
+      if (reduceMotion) {
+        EnterTransition.None togetherWith ExitTransition.None
+      } else {
+        (fadeIn(animationSpec = tween(240, easing = FastOutSlowInEasing)) +
+          slideInVertically(animationSpec = tween(260, easing = FastOutSlowInEasing)) { h -> (h * 0.3f).toInt() })
+          .togetherWith(
+            fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing)) +
+              slideOutVertically(animationSpec = tween(180, easing = FastOutSlowInEasing)) { h -> -(h * 0.3f).toInt() },
           )
-          Text(
-            text =
-              stringResource(
-                R.string.syncplay_player_status,
-                syncplayState.room.orEmpty(),
-                syncplayState.users.size,
-              ),
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            color = MaterialTheme.colorScheme.tertiary,
-          )
-        }
       }
-
+    },
+    label = "videoTitleTransition",
+    modifier = Modifier.weight(1f, fill = false),
+  ) { (titleText, infoText) ->
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Text(
+        titleText,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.weight(1f, fill = false).playerTitleMarquee(),
+      )
+      infoText?.let { info ->
+        Text(
+          " • $info",
+          maxLines = 1,
+          overflow = TextOverflow.Visible,
+          style = MaterialTheme.typography.bodySmall,
+          color = playlistColor,
+        )
+      }
     }
   }
 }

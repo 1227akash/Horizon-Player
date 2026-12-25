@@ -9,6 +9,8 @@
 
 package app.video.player.ui.browser.filesystem
 
+import app.video.player.ui.components.AppTooltipIconButton
+
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -359,16 +361,22 @@ fun FileSystemBrowserScreen(path: String? = null) {
       onPermissionGranted = { viewModel.refresh() },
     )
 
+  val onboardingCompleted by browserPreferences.onboardingCompleted.collectAsState()
+  val hasStoragePermission = permissionState.status == com.google.accompanist.permissions.PermissionStatus.Granted
   var isPermissionSetupCompleted by androidx.compose.runtime.saveable.rememberSaveable {
-    androidx.compose.runtime.mutableStateOf(
-      permissionState.status == com.google.accompanist.permissions.PermissionStatus.Granted ||
-        browserPreferences.onboardingCompleted.get(),
-    )
+    androidx.compose.runtime.mutableStateOf(onboardingCompleted)
+  }
+  val effectiveSetupCompleted = isPermissionSetupCompleted || onboardingCompleted
+
+  LaunchedEffect(onboardingCompleted) {
+    if (onboardingCompleted) {
+      isPermissionSetupCompleted = true
+    }
   }
 
   app.video.player.ui.browser.NavigationBarSelectionEffect(isInSelectionMode)
   val isActiveRoot = isAppRoot && app.video.player.ui.utils.LocalNavigationPageActive.current
-  androidx.lifecycle.compose.LifecycleResumeEffect(isActiveRoot, showBottomNavigation, isPermissionSetupCompleted) {
+  androidx.lifecycle.compose.LifecycleResumeEffect(isActiveRoot, showBottomNavigation, effectiveSetupCompleted) {
     if (isActiveRoot) {
       try {
         val mainScreenObj = app.video.player.ui.browser.MainScreen
@@ -376,7 +384,7 @@ fun FileSystemBrowserScreen(path: String? = null) {
         // Update all MainScreen states in one call to reduce overhead
         mainScreenObj.updateBottomBarVisibility(showBottomNavigation)
         mainScreenObj.updatePermissionState(
-          isDenied = !isPermissionSetupCompleted,
+          isDenied = !effectiveSetupCompleted,
         )
       } catch (e: Exception) {
         Log.e("FileSystemBrowserScreen", "Failed to update MainScreen state", e)
@@ -598,7 +606,9 @@ fun FileSystemBrowserScreen(path: String? = null) {
               )
             },
             trailingIcon = {
-              IconButton(
+              AppTooltipIconButton(
+                tooltipTitle = androidx.compose.ui.res.stringResource(app.video.player.R.string.generic_cancel),
+                tooltipDescription = "Close folder search",
                 onClick = {
                   isSearching = false
                   searchQuery = ""
@@ -821,7 +831,7 @@ fun FileSystemBrowserScreen(path: String? = null) {
       }
   ) { padding ->
       Box(modifier = Modifier.padding(padding)) {
-        if (isArchiveBrowser || (isPermissionSetupCompleted && permissionState.status == PermissionStatus.Granted)) {
+        if (isArchiveBrowser || (effectiveSetupCompleted && hasStoragePermission)) {
             if (isSearching) {
               // Show search results
               FileSystemSearchContent(
@@ -925,7 +935,7 @@ fun FileSystemBrowserScreen(path: String? = null) {
                 pinnedVideoPaths = pinnedVideoPaths,
               )
             }
-        } else if (isPermissionSetupCompleted) {
+        } else if (effectiveSetupCompleted) {
           app.video.player.ui.browser.states.StoragePermissionPrompt(
             onRequestPermission = { permissionState.launchPermissionRequest() },
           )
