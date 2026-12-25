@@ -219,13 +219,11 @@ engineTabs.forEach(tab => {
 // 6. Gallery tabs & Lightbox
 const gallerySets = {
   phone: [
-    ['screenshots/home_hub.jpg', 'Home Hub', 'Continue watching & pulsing audio rail'],
     ['screenshots/audio_player.jpg', 'Hi-Res Audio Player', 'Waveform seekbar & lossless badges'],
     ['screenshots/audio_lyrics.jpg', 'Synced Lyrics', 'Word-by-word karaoke wipe & crisp depth'],
     ['screenshots/movie_details.jpg', 'Movie Details', 'TMDB art, episodes & metadata'],
     ['screenshots/youtube_music.jpg', 'YouTube Music', 'Quick Picks, radio & song recognition'],
     ['screenshots/youtube_subscriptions.jpg', 'YouTube Feed', 'Ad-free subscriptions & chapters'],
-    ['screenshots/music_rail.jpg', 'Music & Audio Pulsing', 'Dynamic frosted glass mini-player'],
     ['screenshots/preferences.jpg', 'Preferences', 'Expressive frosted depth settings']
   ],
   tablet: [

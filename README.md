@@ -37,17 +37,13 @@
 
 ### 📱 Phone & Portrait Experience
 
-| Home & Continue Watching | Music & Audio Pulsing | Hi-Res Audio Player |
+| Hi-Res Audio Player | Real-Time Synced Lyrics | Movie Details & Episodes |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/home_hub.jpg" width="240" alt="Home Hub" /> | <img src="docs/screenshots/music_rail.jpg" width="240" alt="Music Rail" /> | <img src="docs/screenshots/audio_player.jpg" width="240" alt="Audio Player" /> |
+| <img src="docs/screenshots/audio_player.jpg" width="240" alt="Audio Player" /> | <img src="docs/screenshots/audio_lyrics.jpg" width="240" alt="Synced Lyrics" /> | <img src="docs/screenshots/movie_details.jpg" width="240" alt="Movie Details" /> |
 
-| Real-Time Synced Lyrics | Movie Details & Episodes | Expressive Preferences |
+| Expressive Preferences | YouTube Feed & MiniPlayer | YouTube Music & Song ID |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/audio_lyrics.jpg" width="240" alt="Synced Lyrics" /> | <img src="docs/screenshots/movie_details.jpg" width="240" alt="Movie Details" /> | <img src="docs/screenshots/preferences.jpg" width="240" alt="Preferences" /> |
-
-| YouTube Feed & MiniPlayer | YouTube Music & Song ID |
-| :---: | :---: |
-| <img src="docs/screenshots/youtube_subscriptions.jpg" width="240" alt="YouTube Subscriptions" /> | <img src="docs/screenshots/youtube_music.jpg" width="240" alt="YouTube Music" /> |
+| <img src="docs/screenshots/preferences.jpg" width="240" alt="Preferences" /> | <img src="docs/screenshots/youtube_subscriptions.jpg" width="240" alt="YouTube Subscriptions" /> | <img src="docs/screenshots/youtube_music.jpg" width="240" alt="YouTube Music" /> |
 
 ---
 
