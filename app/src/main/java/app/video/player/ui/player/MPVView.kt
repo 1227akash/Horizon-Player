@@ -516,7 +516,8 @@ class MPVView(
       PlaybackSession.setOptionString("tone-mapping", "clip")
       PlaybackSession.setOptionString("vd-lavc-fast", "yes")
       PlaybackSession.setOptionString("vd-lavc-threads", "2")
-      PlaybackSession.setOptionString("demuxer-readahead-secs", "10")
+      PlaybackSession.setOptionString("demuxer-readahead-secs", "4")
+      PlaybackSession.setOptionString("cache-pause-wait", "0.5")
     }
 
     // Cache, TLS, cookie and reconnect settings are applied by PlaybackSession on the first
