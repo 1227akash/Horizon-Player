@@ -108,7 +108,7 @@ android {
     }
 
     configureEach {
-      buildConfigField("boolean", "ENABLE_YTDLP", "false")
+      buildConfigField("boolean", "ENABLE_YTDLP", "true")
     }
   }
 
