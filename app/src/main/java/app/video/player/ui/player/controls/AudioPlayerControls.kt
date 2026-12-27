@@ -3080,7 +3080,7 @@ fun AudioPlayerControls(
         val playPulse = remember { Animatable(1f) }
         val reduceTransportMotion = AppMotion.playerReducedMotion()
         val playCorner by animateDpAsState(
-          targetValue = if (isPlaying) 16.dp * audioButtonScale else playButtonHeight / 2f,
+          targetValue = if (isPlaying) playButtonHeight * 0.43f else playButtonHeight / 2f,
           animationSpec =
             if (reduceTransportMotion) snap()
             else spring(dampingRatio = 0.68f, stiffness = 420f),
@@ -3188,6 +3188,8 @@ fun AudioPlayerControls(
             actionHaptics.confirm()
           }
         }
+        val glassTransport = isDarkTheme && isPortrait && !isAudiobook
+        val playTint = if (glassTransport) Color.White else MaterialTheme.colorScheme.onPrimary
         val playPillShape = RoundedCornerShape(playCorner)
         val borderScale = rememberSurfaceBorderScale()
         ReactiveSurfaceButton(
@@ -3201,7 +3203,7 @@ fun AudioPlayerControls(
             viewModel.pauseUnpause()
           },
           shape = playPillShape,
-          color = MaterialTheme.colorScheme.primary,
+          color = if (glassTransport) Color(0xB01A1B20) else MaterialTheme.colorScheme.primary,
           boxModifier = Modifier,
           tooltipTitle = stringResource(if (isPlaying) R.string.audiobook_pause else R.string.ui_play),
           tooltipDescription = if (isPlaying) "Pause audio playback" else "Resume audio playback",
@@ -3213,7 +3215,7 @@ fun AudioPlayerControls(
                 scaleX = s
                 scaleY = s
               }
-              .outsideShadow(playPillShape, radius = 6.dp, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+              .outsideShadow(playPillShape, radius = 6.dp, color = if (glassTransport) Color.Black.copy(alpha = .32f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
               .then(
                 if (borderScale > 0f) {
                   Modifier.border(
@@ -3235,14 +3237,20 @@ fun AudioPlayerControls(
               .height(playButtonHeight),
           shadowElevation = 0.dp,
         ) {
-          Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
             AnimatedIcon(
               imageVector = if (isPlaying) Icons.RoundedFilled.Pause else Icons.RoundedFilled.PlayArrow,
               contentDescription = stringResource(if (isPlaying) R.string.audiobook_pause else R.string.ui_play),
-              tint = MaterialTheme.colorScheme.onPrimary,
-              modifier = Modifier.size((if (isPortrait) 32.dp else 30.dp) * audioButtonScale),
+              tint = playTint,
+              modifier = Modifier.size((if (isPortrait && !isAudiobook) 24.dp else 30.dp) * audioButtonScale),
               reduceMotion = reduceTransportMotion,
             )
+            if (isPortrait && !isAudiobook) {
+              Text(stringResource(if (isPlaying) R.string.audiobook_pause else R.string.ui_play),
+                modifier = Modifier.padding(start = 6.dp), color = playTint, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
           }
         }
         if (isAudiobook) {
@@ -5193,8 +5201,8 @@ private fun Modifier.posterBottomFade(): Modifier =
     .drawWithCache {
       val verticalMask = Brush.verticalGradient(
         0f to Color.Black,
-        0.52f to Color.Black,
-        0.76f to Color.Black.copy(alpha = 0.55f),
+        0.48f to Color.Black,
+        0.76f to Color.Black.copy(alpha = 0.42f),
         0.92f to Color.Black.copy(alpha = 0.14f),
         1f to Color.Transparent,
       )

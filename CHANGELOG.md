@@ -2,6 +2,13 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
+## 1.7.0
+
+- Open Music → Feed for a time-based greeting, a library shuffle, artist spotlight and shelves based on your listening history.
+- Jump straight to Songs or Lossless, browse decade mixes and view track formats and sizes.
+- Refreshed the floating mini player, portrait playback controls and grouped settings.
+- Includes the blue ribbon launcher icon and animated splash.
+
 ## 1.6.3
 
 - New blue ribbon play icon for the default launcher, animated splash screen, About page, TV banner and playback notifications. Existing custom icon selections are preserved.

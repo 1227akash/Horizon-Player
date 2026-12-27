@@ -252,6 +252,14 @@ fun MusicLibraryContent(
   LaunchedEffect(Unit) { SongPlayCountTracker.init(context) }
 
   val songs by musicViewModel.filteredSongs.collectAsState()
+  var losslessOnly by rememberSaveable { mutableStateOf(false) }
+  val librarySongs = if (losslessOnly) {
+    val filtered by produceState(emptyList<MusicSong>(), songs) {
+      value = withContext(Dispatchers.Default) { songs.filter(::isLosslessSong) }
+    }
+    filtered
+  } else songs
+  val quickSongs = if (selectedTab == MusicTab.SONGS) librarySongs else songs
   val albums by musicViewModel.filteredAlbums.collectAsState()
   val artists by musicViewModel.filteredArtists.collectAsState()
   val playlists by musicViewModel.playlists.collectAsState()
@@ -271,6 +279,7 @@ fun MusicLibraryContent(
   val gridCoverArtSizeDp by browserPreferences.musicGridCoverArtSize.collectAsState()
 
   val isRefreshing = remember { mutableStateOf(false) }
+  var showFeed by rememberSaveable { mutableStateOf(true) }
   var isSearchActive by remember { mutableStateOf(false) }
   val searchFocusRequester = remember { FocusRequester() }
   val keyboardController = LocalSoftwareKeyboardController.current
@@ -360,7 +369,7 @@ fun MusicLibraryContent(
   var selectedSongForDelete by remember { mutableStateOf<MusicSong?>(null) }
 
   val songSelectionManager = rememberSelectionManager(
-    items = songs,
+    items = if (selectedTab == MusicTab.FAVORITES) favoriteSongs else librarySongs,
     getId = { it.id },
     onDeleteItems = { selectedSongs, _ ->
       musicViewModel.deleteSongs(context, selectedSongs)
@@ -553,7 +562,7 @@ fun MusicLibraryContent(
   }
 
   val totalCount = when (selectedTab) {
-    MusicTab.SONGS -> songs.size
+    MusicTab.SONGS -> librarySongs.size
     MusicTab.ALBUMS -> albums.size
     MusicTab.ARTISTS -> artists.size
     MusicTab.PLAYLISTS -> playlists.size
@@ -611,6 +620,18 @@ fun MusicLibraryContent(
           Box {
             BrowserTopBar(
               title = stringResource(R.string.ui_music),
+              customTitle = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(R.mipmap.ic_launcher_foreground),
+                    contentDescription = null,
+                    modifier = Modifier.size(34.dp).clip(CircleShape).background(color = Color(0xFFE9F4FC)),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                  )
+                  Text("Horizon", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+              },
               isInSelectionMode = activeSelectionManager.isInSelectionMode,
               selectedCount = activeSelectionManager.selectedCount,
               totalCount = totalCount,
@@ -696,16 +717,34 @@ fun MusicLibraryContent(
               onInfoClick = if (selectedTab == MusicTab.SONGS || selectedTab == MusicTab.FAVORITES) showSongSelectionInfo else null,
               titleTrailing = null,
               subCategoryVisible = subCatAutoHide.visible,
-              subCategoryContent = if (!activeSelectionManager.isInSelectionMode && visibleTabs.size > 1) {
+              subCategoryContent = if (!activeSelectionManager.isInSelectionMode && (visibleTabs.size > 1 || MusicTab.SONGS in visibleTabs)) {
                 {
                   LazyRow(
+                    modifier = Modifier.fillMaxWidth().clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = .88f)),
                     contentPadding = PaddingValues(horizontal = 3.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                   ) {
+                    if (MusicTab.SONGS in visibleTabs) {
+                      item(key = "music_feed") {
+                        app.video.player.ui.browser.components.SubCategoryTabChip(
+                          label = "Feed", icon = Icons.RoundedFilled.QueueMusic,
+                          selected = selectedTab == MusicTab.SONGS && showFeed,
+                          onClick = {
+                            losslessOnly = false
+                            showFeed = true
+                            musicViewModel.setTab(MusicTab.SONGS)
+                            scope.launch {
+                              if (viewMode == MusicViewMode.GRID) songsGridState.scrollToItem(0)
+                              else songsListState.scrollToItem(0)
+                            }
+                          },
+                        )
+                      }
+                    }
                     items(visibleTabs.size, key = { visibleTabs[it].name }, contentType = { "music_tab_chip" }) { index ->
                       val tab = visibleTabs[index]
-                      val isSelected = pagerState.currentPage == index
+                      val isSelected = pagerState.currentPage == index && (tab != MusicTab.SONGS || (!showFeed && !losslessOnly))
                       val tabIcon = when (tab) {
                         MusicTab.SONGS -> Icons.RoundedFilled.Audiotrack
                         MusicTab.ALBUMS -> Icons.RoundedFilled.VideoLibrary
@@ -715,14 +754,35 @@ fun MusicLibraryContent(
                         MusicTab.FAVORITES -> Icons.RoundedFilled.Favorite
                       }
                       app.video.player.ui.browser.components.SubCategoryTabChip(
-                        label = stringResource(tab.titleRes),
+                        label = if (tab == MusicTab.SONGS) "Songs (${songs.size})" else stringResource(tab.titleRes),
                         icon = tabIcon,
                         selected = isSelected,
                         onClick = {
                           if (selectedTab != tab) navigationHaptics.selection(true)
+                          if (tab == MusicTab.SONGS) {
+                            losslessOnly = false
+                            showFeed = false
+                            scope.launch {
+                              if (viewMode == MusicViewMode.GRID) songsGridState.scrollToItem(0)
+                              else songsListState.scrollToItem(0)
+                            }
+                          }
                           musicViewModel.setTab(tab)
                         },
                       )
+                    }
+                    if (MusicTab.SONGS in visibleTabs) {
+                      item(key = "music_lossless") {
+                        app.video.player.ui.browser.components.SubCategoryTabChip(
+                          label = "Lossless", icon = Icons.RoundedFilled.Audiotrack,
+                          selected = selectedTab == MusicTab.SONGS && losslessOnly,
+                          onClick = {
+                            showFeed = false
+                            losslessOnly = true
+                            musicViewModel.setTab(MusicTab.SONGS)
+                          },
+                        )
+                      }
                     }
                   }
                 }
@@ -894,7 +954,7 @@ fun MusicLibraryContent(
             }
           }
         }
-      } else if (songs.isNotEmpty()) {
+      } else if (quickSongs.isNotEmpty()) {
         FloatingActionButtonMenu(
           modifier = Modifier.padding(bottom = FabPlacement.scaffoldBottomPadding()),
           expanded = isFabExpanded.value && !quickPlayFabDirect,
@@ -916,7 +976,7 @@ fun MusicLibraryContent(
                 checked = isFabExpanded.value && !quickPlayFabDirect,
                 onCheckedChange = {
                   if (quickPlayFabDirect) {
-                    musicViewModel.playAllSongs(context, songs, shuffle = false)
+                    musicViewModel.playAllSongs(context, quickSongs, shuffle = false)
                   } else {
                     isFabExpanded.value = !isFabExpanded.value
                   }
@@ -940,7 +1000,7 @@ fun MusicLibraryContent(
             FloatingActionButtonMenuItem(
               onClick = {
                 isFabExpanded.value = false
-                musicViewModel.playAllSongs(context, songs, shuffle = false)
+                musicViewModel.playAllSongs(context, quickSongs, shuffle = false)
               },
               icon = { Icon(Icons.RoundedFilled.PlayArrow, contentDescription = null) },
               text = { Text("Play All Songs") },
@@ -948,7 +1008,7 @@ fun MusicLibraryContent(
             FloatingActionButtonMenuItem(
               onClick = {
                 isFabExpanded.value = false
-                musicViewModel.playAllSongs(context, songs, shuffle = true)
+                musicViewModel.playAllSongs(context, quickSongs, shuffle = true)
               },
               icon = { Icon(Icons.RoundedFilled.Shuffle, contentDescription = null) },
               text = { Text("Shuffle Songs") },
@@ -1000,7 +1060,8 @@ fun MusicLibraryContent(
             val activeTab = visibleTabs.getOrNull(page) ?: MusicTab.SONGS
             when (activeTab) {
               MusicTab.SONGS -> SongsTabContent(
-                songs = songs,
+                songs = librarySongs,
+                emptyText = if (losslessOnly) "No lossless tracks found" else "No songs found",
                 viewMode = viewMode,
                 recentlyPlayedFilePath = recentlyPlayedFilePath,
                 isPlaybackActive = isPlaybackActive,
@@ -1010,7 +1071,7 @@ fun MusicLibraryContent(
                   if (songSelectionManager.isInSelectionMode) {
                     songSelectionManager.toggleFromUser(song)
                   } else {
-                    musicViewModel.playSong(context, song, songs)
+                    musicViewModel.playSong(context, song, librarySongs)
                   }
                 },
                 onSongLongClick = { song ->
@@ -1022,9 +1083,12 @@ fun MusicLibraryContent(
                 favoritePaths = favoriteSongPaths,
                 onToggleFavorite = { musicViewModel.toggleFavorite(it) },
                 onSongsChanged = { musicViewModel.scanLibrary(context) },
-                onShuffleAll = { musicViewModel.playAllSongs(context, songs, shuffle = true) },
-                onPlayAll = { musicViewModel.playAllSongs(context, songs, shuffle = false) },
-                showHeroCarousel = searchQuery.isBlank() && !songSelectionManager.isInSelectionMode,
+                onShuffleAll = { musicViewModel.playAllSongs(context, librarySongs, shuffle = true) },
+                onPlayAll = { musicViewModel.playAllSongs(context, librarySongs, shuffle = false) },
+                showHeroCarousel = showFeed && !isSearchActive && searchQuery.isBlank() && !songSelectionManager.isInSelectionMode,
+                artists = artists,
+                onArtist = { musicViewModel.selectArtist(it) },
+                onQueue = { queue, shuffle -> musicViewModel.playAllSongs(context, queue, shuffle) },
               )
 
               MusicTab.FAVORITES -> SongsTabContent(
@@ -1737,255 +1801,24 @@ private fun MusicTabScrollBar(
 }
 
 @Composable
-private fun MusicHeroCarousel(
-  songs: List<MusicSong>,
-  onSongClick: (MusicSong) -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val context = LocalContext.current
-  LaunchedEffect(Unit) { SongPlayCountTracker.init(context) }
-  val playStats by SongPlayCountTracker.stats.collectAsState()
-  val hasListened = remember(songs, playStats) {
-    SongPlayCountTracker.hasListenedSongs(songs)
-  }
-  val heroSongs = remember(songs, playStats) {
-    SongPlayCountTracker.getHeroSongs(songs, limit = 8)
-  }
-  if (heroSongs.isEmpty()) return
-
-  Column(
-    modifier = modifier
-      .fillMaxWidth()
-      .padding(vertical = 4.dp),
-  ) {
-    val heroPalette = app.video.player.ui.liquidglass.rememberUnifiedMediaCardPalette()
-    val heroWallpaperActive = app.video.player.ui.theme.LocalAppWallpaperActive.current
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 4.dp, vertical = 4.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-      Surface(
-        shape = CircleShape,
-        color = if (heroWallpaperActive) heroPalette.containerColor else Color.Transparent,
-        border = if (heroWallpaperActive) heroPalette.border else null,
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = if (heroWallpaperActive) 10.dp else 0.dp, vertical = if (heroWallpaperActive) 5.dp else 2.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Icon(
-            imageVector = Icons.RoundedFilled.AutoAwesome,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(15.dp),
-          )
-          Text(
-            text = "Jump Back In",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = if (heroWallpaperActive) heroPalette.titleColor else MaterialTheme.colorScheme.onSurface,
-          )
-        }
-      }
-      Surface(
-        shape = CircleShape,
-        color = if (heroWallpaperActive) heroPalette.containerColor else Color.Transparent,
-        border = if (heroWallpaperActive) BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)) else null,
-      ) {
-        Text(
-          text = if (hasListened) "Most Listened" else "Top Rotation",
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.primary,
-          fontWeight = FontWeight.Bold,
-          modifier = Modifier.padding(horizontal = if (heroWallpaperActive) 9.dp else 0.dp, vertical = if (heroWallpaperActive) 4.dp else 0.dp),
-        )
-      }
-    }
-
-    val heroBorderScale = app.video.player.ui.liquidglass.rememberSurfaceBorderScale()
-    val cardBottomScrimBrush = remember {
-      Brush.verticalGradient(
-        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.42f)),
-      )
-    }
-    val heroFabBorder = remember(heroBorderScale) {
-      if (heroBorderScale > 0f) BorderStroke(1.dp, Color.White.copy(alpha = 0.35f * heroBorderScale)) else null
-    }
-    val carouselEdgeTrap = remember {
-      object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
-        override fun onPostScroll(
-          consumed: androidx.compose.ui.geometry.Offset,
-          available: androidx.compose.ui.geometry.Offset,
-          source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
-        ): androidx.compose.ui.geometry.Offset =
-          if (available.x != 0f) androidx.compose.ui.geometry.Offset(x = available.x, y = 0f)
-          else androidx.compose.ui.geometry.Offset.Zero
-
-        override suspend fun onPostFling(
-          consumed: androidx.compose.ui.unit.Velocity,
-          available: androidx.compose.ui.unit.Velocity,
-        ): androidx.compose.ui.unit.Velocity =
-          if (available.x != 0f) androidx.compose.ui.unit.Velocity(x = available.x, y = 0f)
-          else androidx.compose.ui.unit.Velocity.Zero
-      }
-    }
-    LazyRow(
-      modifier = Modifier.fillMaxWidth().nestedScroll(carouselEdgeTrap),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-      contentPadding = PaddingValues(horizontal = 2.dp),
-    ) {
-      items(heroSongs.size, key = { heroSongs[it].id }, contentType = { "music_hero_card" }) { index ->
-        val song = heroSongs[index]
-        Surface(
-          modifier = mediaItemMotion()
-            .width(136.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .clickable { onSongClick(song) },
-          shape = RoundedCornerShape(18.dp),
-          color = heroPalette.containerColor,
-          border = heroPalette.border,
-        ) {
-          Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-              modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            ) {
-              LocalAlbumArtImage(
-                uri = song.albumArtUri,
-                audioSong = song,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-              )
-              Box(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .fillMaxHeight(0.45f)
-                  .align(Alignment.BottomCenter)
-                  .background(cardBottomScrimBrush),
-              )
-              Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                border = heroFabBorder,
-                shadowElevation = 8.dp,
-                modifier = Modifier
-                  .align(Alignment.BottomEnd)
-                  .padding(7.dp)
-                  .size(32.dp),
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Icon(
-                    imageVector = Icons.RoundedFilled.PlayArrow,
-                    contentDescription = "Play",
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(18.dp),
-                  )
-                }
-              }
-            }
-            Column(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 9.dp, vertical = 7.dp),
-            ) {
-              Text(
-                text = song.title,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = heroPalette.titleColor,
-              )
-              Text(
-                text = song.artist,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = heroPalette.subtitleColor,
-              )
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
 private fun MusicQuickActionBar(
   totalCount: Int,
   onShuffleAll: () -> Unit,
   onPlayAll: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  Row(
-    modifier = modifier
-      .fillMaxWidth()
-      .padding(horizontal = 4.dp, vertical = 6.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Button(
-      onClick = onShuffleAll,
-      modifier = Modifier
-        .weight(1.15f)
-        .height(46.dp),
-      shape = CircleShape,
-      elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp, pressedElevation = 1.dp),
-      colors = ButtonDefaults.buttonColors(
-        containerColor = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
-      ),
-      contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-    ) {
-      Icon(
-        imageVector = Icons.RoundedFilled.Shuffle,
-        contentDescription = null,
-        modifier = Modifier.size(18.dp),
-      )
-      Spacer(modifier = Modifier.width(6.dp))
-      Text(
-        text = "Shuffle ($totalCount)",
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
+  Row(modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Text("Songs ($totalCount)", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+      maxLines = 1, overflow = TextOverflow.Ellipsis)
+    FilledTonalButton(onClick = onShuffleAll, contentPadding = PaddingValues(horizontal = 12.dp)) {
+      Icon(imageVector = Icons.RoundedFilled.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+      Spacer(Modifier.width(4.dp))
+      Text("Shuffle")
     }
-
-    val actionPalette = app.video.player.ui.liquidglass.rememberUnifiedMediaCardPalette()
-    FilledTonalButton(
-      onClick = onPlayAll,
-      modifier = Modifier
-        .weight(1f)
-        .height(46.dp),
-      shape = CircleShape,
-      colors = ButtonDefaults.filledTonalButtonColors(
-        containerColor = actionPalette.containerColor,
-        contentColor = actionPalette.titleColor,
-      ),
-      border = actionPalette.border ?: BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-      contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-    ) {
-      Icon(
-        imageVector = Icons.RoundedFilled.PlayArrow,
-        contentDescription = null,
-        modifier = Modifier.size(18.dp),
-        tint = MaterialTheme.colorScheme.primary,
-      )
-      Spacer(modifier = Modifier.width(6.dp))
-      Text(
-        text = "Play All",
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1,
-      )
+    FilledTonalButton(onClick = onPlayAll, contentPadding = PaddingValues(horizontal = 12.dp)) {
+      Icon(imageVector = Icons.RoundedFilled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+      Text(stringResource(R.string.ui_play))
     }
   }
 }
@@ -2009,7 +1842,10 @@ private fun SongsTabContent(
   onSongsChanged: () -> Unit,
   onShuffleAll: (() -> Unit)? = null,
   onPlayAll: (() -> Unit)? = null,
-  showHeroCarousel: Boolean = true,
+  showHeroCarousel: Boolean,
+  artists: List<MusicArtist> = emptyList(),
+  onArtist: (MusicArtist) -> Unit = {},
+  onQueue: (List<MusicSong>, Boolean) -> Unit = { _, _ -> },
 ) {
   if (songs.isEmpty()) {
     EmptyMusicState(text = emptyText)
@@ -2037,6 +1873,8 @@ private fun SongsTabContent(
   val indicatorStyle by audioPreferences.musicPlayingIndicatorStyle.collectAsState()
   val paused by PlaybackSession.propBoolean["pause"].collectAsState()
   val isSessionPlaying = paused != true
+  val shelves = if (showHeroCarousel && onShuffleAll != null) rememberShelves(songs, favoritePaths, artists) else emptyList()
+  val showActions = onShuffleAll != null && onPlayAll != null && !selectionManager.isInSelectionMode
   Box(modifier = Modifier.fillMaxSize()) {
     if (viewMode == MusicViewMode.GRID) {
       LazyVerticalGrid(
@@ -2047,9 +1885,9 @@ private fun SongsTabContent(
         verticalArrangement = Arrangement.spacedBy(MediaSelectionGridGap),
         horizontalArrangement = Arrangement.spacedBy(MediaSelectionGridGap)
       ) {
-        if (showHeroCarousel && songs.size >= 3) {
-          item(span = { GridItemSpan(maxLineSpan) }, key = "hero_carousel") {
-            MusicHeroCarousel(songs = songs, onSongClick = onSongClick, modifier = Modifier.padding(bottom = 6.dp))
+        shelves.forEach { shelf ->
+          item(span = { GridItemSpan(maxLineSpan) }, key = "shelf_" + shelf.key) {
+            DiscoveryShelf(shelf, onSongClick, onQueue, onArtist, onShuffle = { onShuffleAll?.invoke() })
           }
         }
         if (onShuffleAll != null && onPlayAll != null && songs.isNotEmpty() && !selectionManager.isInSelectionMode) {
@@ -2090,9 +1928,9 @@ private fun SongsTabContent(
         contentPadding = PaddingValues(start = 8.dp, top = topBarPadding + 4.dp, end = 8.dp, bottom = navBarHeight + 8.dp),
         verticalArrangement = Arrangement.spacedBy(MediaSelectionListGap)
       ) {
-        if (showHeroCarousel && songs.size >= 3) {
-          item(key = "hero_carousel") {
-            MusicHeroCarousel(songs = songs, onSongClick = onSongClick, modifier = Modifier.padding(bottom = 6.dp))
+        shelves.forEach { shelf ->
+          item(key = "shelf_" + shelf.key) {
+            DiscoveryShelf(shelf, onSongClick, onQueue, onArtist, onShuffle = { onShuffleAll?.invoke() })
           }
         }
         if (onShuffleAll != null && onPlayAll != null && songs.isNotEmpty() && !selectionManager.isInSelectionMode) {
@@ -2131,7 +1969,7 @@ private fun SongsTabContent(
       listState = listState,
       gridState = gridState,
       bottomPadding = navBarHeight,
-      dragLabelProvider = { index -> fastScrollGlyph(songs.getOrNull(index)?.title) },
+      dragLabelProvider = { index -> fastScrollGlyph(songs.getOrNull(index - shelves.size - (if (showActions) 1 else 0))?.title) },
       modifier = Modifier.align(Alignment.CenterEnd),
     )
   }
@@ -2318,7 +2156,7 @@ private fun SongListItem(
   SharedMusicTrackListItem(
     title = song.title,
     modifier = modifier,
-    subtitle = "${song.artist} • ${song.album}",
+    subtitle = "${song.artist} · ${song.album}",
     albumArtUri = song.albumArtUri,
     audioSong = song,
     durationSeconds = song.durationMs / 1000,

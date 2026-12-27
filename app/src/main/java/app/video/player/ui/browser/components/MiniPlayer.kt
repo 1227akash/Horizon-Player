@@ -778,21 +778,27 @@ private fun MiniPlayerContent(
     val progressColor = MaterialTheme.colorScheme.primary
 
     run {
-      // Option C: Compact Audio Mini Player Bar (~50dp) with Progress-Ring Play Button
-      val ringTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
-      val ringFillBg = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)
+      // Progress reads stay in the drawing phase, independent of title and artwork.
       Row(
         modifier = Modifier
           .fillMaxWidth()
           .heightIn(min = 66.dp)
-          .padding(horizontal = 14.dp, vertical = 10.dp),
+          .drawBehind {
+            val inset = 20.dp.toPx()
+            val w = (size.width - inset * 2).coerceAtLeast(0f)
+            val h = 2.5.dp.toPx()
+            val start = Offset(inset, size.height - h)
+            drawRect(progressColor.copy(alpha = .14f), start, Size(w, h))
+            drawRect(progressColor, start, Size(w * progressFraction().coerceIn(0f, 1f), h))
+          }
+          .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         // Music Cover Art (44dp)
         Box(
           modifier = Modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .size(46.dp)
+            .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceVariant),
           contentAlignment = Alignment.Center,
         ) {
@@ -906,33 +912,7 @@ private fun MiniPlayerContent(
               modifier = Modifier
                 .size(ringSize)
                 .clip(CircleShape)
-                .background(centerBg)
-                .drawBehind {
-                  val strokePx = (if (isTablet) 2.4.dp else 2.2.dp).toPx()
-                  val inset = strokePx / 2f
-                  val arcSize = Size(size.width - strokePx, size.height - strokePx)
-                  drawArc(
-                    color = iconTint.copy(alpha = 0.16f),
-                    startAngle = 0f,
-                    sweepAngle = 360f,
-                    useCenter = false,
-                    topLeft = Offset(inset, inset),
-                    size = arcSize,
-                    style = Stroke(width = strokePx),
-                  )
-                  val fraction = progressFraction()
-                  if (fraction > 0f) {
-                    drawArc(
-                      color = iconTint.copy(alpha = 0.55f),
-                      startAngle = -90f,
-                      sweepAngle = 360f * fraction,
-                      useCenter = false,
-                      topLeft = Offset(inset, inset),
-                      size = arcSize,
-                      style = Stroke(width = strokePx, cap = StrokeCap.Round),
-                    )
-                  }
-                },
+                .background(centerBg),
               contentAlignment = Alignment.Center,
             ) {
               AnimatedIcon(
@@ -954,12 +934,12 @@ private fun MiniPlayerContent(
               actionHaptics.tick()
               sendTransportAction(MediaPlaybackService.ACTION_NOTIFICATION_NEXT)
             },
-            modifier = Modifier.size(42.dp),
+            modifier = Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
           ) {
             Icon(
               imageVector = Icons.RoundedFilled.SkipNext,
               contentDescription = nextLabel,
-              tint = MaterialTheme.colorScheme.onSurface,
+              tint = MaterialTheme.colorScheme.onSecondaryContainer,
               modifier = Modifier.size(if (isTablet) 25.dp else 24.dp),
             )
           }

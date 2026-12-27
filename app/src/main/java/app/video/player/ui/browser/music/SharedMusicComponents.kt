@@ -177,7 +177,7 @@ fun SharedMusicTrackListItem(
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .heightIn(min = 64.dp)
+        .heightIn(min = if (audioSong != null) 78.dp else 64.dp)
         .padding(horizontal = 12.dp, vertical = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -268,13 +268,7 @@ fun SharedMusicTrackListItem(
         }
         val audioFormatBadge = remember(audioSong?.path) {
           val ext = audioSong?.path?.substringAfterLast('.', "")?.uppercase().orEmpty()
-          when (ext) {
-            "FLAC", "WAV", "ALAC" -> "FLAC"
-            "OPUS", "OGG" -> "OPUS"
-            "M4A", "AAC" -> "AAC"
-            "MP3" -> "320K"
-            else -> ext.takeIf { it.length in 2..4 }
-          }
+          ext.takeIf { it.length in 2..5 && it.all { ch -> ch.isLetterOrDigit() } }
         }
         Row(
           verticalAlignment = Alignment.CenterVertically,
@@ -291,9 +285,9 @@ fun SharedMusicTrackListItem(
             )
           }
           if (audioFormatBadge != null) {
-            val isLosslessBadge = audioFormatBadge == "FLAC" || audioFormatBadge == "WAV" || audioFormatBadge == "ALAC"
+            val isLosslessBadge = audioSong?.let(::isLosslessSong) == true
             Surface(
-              shape = CircleShape,
+              shape = RoundedCornerShape(6.dp),
               color = if (isLosslessBadge) {
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
               } else {
@@ -324,9 +318,20 @@ fun SharedMusicTrackListItem(
             }
           }
         }
+        if (audioSong != null && durationSeconds != null) {
+          val details = remember(audioSong, durationSeconds) {
+            buildList {
+              if (durationSeconds > 0) add(DateUtils.formatElapsedTime(durationSeconds))
+              if (audioSong.size > 0) add(String.format("%.1f MB", audioSong.size / 1048576.0))
+              if (audioSong.year > 0) add(audioSong.year.toString())
+            }.joinToString(" · ")
+          }
+          if (details.isNotEmpty()) Text(details, style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
       }
 
-      if (durationSeconds != null && durationSeconds > 0) {
+      if (audioSong == null && durationSeconds != null && durationSeconds > 0) {
         Spacer(modifier = Modifier.width(8.dp))
         Text(
           text = DateUtils.formatElapsedTime(durationSeconds),

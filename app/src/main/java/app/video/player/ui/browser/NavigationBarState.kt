@@ -9,7 +9,6 @@
 
 package app.video.player.ui.browser
 
-import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,7 +20,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import app.video.player.ui.theme.AppShapeScale
 import com.kyant.backdrop.Backdrop
 
 /**
@@ -285,7 +283,7 @@ object NavigationBarState {
 
 @Composable
 internal fun rememberMiniPlayerShape(): RoundedCornerShape {
-  val joiningCorner = 20.dp * (1f - NavigationBarState.dockProgress) +
+  val joiningCorner = 34.dp * (1f - NavigationBarState.dockProgress) +
     NavigationBarState.connectedDockCorner * NavigationBarState.dockProgress
-  return AppShapeScale.largeIncreased.copy(bottomStart = CornerSize(joiningCorner), bottomEnd = CornerSize(joiningCorner))
+  return RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp, bottomStart = joiningCorner, bottomEnd = joiningCorner)
 }

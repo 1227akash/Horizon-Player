@@ -1418,16 +1418,16 @@ private fun SettingsDestinationRowContent(
       SettingsScreenStyle.Android17Blur -> {
         Box(
           modifier = Modifier
-            .size(38.dp)
-            .clip(CircleShape)
-            .background(destination.pastelColor),
+            .size(46.dp)
+            .clip(RoundedCornerShape(15.dp))
+            .background(if (isSelected) colorScheme.tertiaryContainer else colorScheme.secondaryContainer),
           contentAlignment = Alignment.Center,
         ) {
           Icon(
             imageVector = destination.icon,
             contentDescription = null,
-            modifier = Modifier.size(20.dp),
-            tint = Color(0xFF1A1822),
+            modifier = Modifier.size(23.dp),
+            tint = if (isSelected) colorScheme.onTertiaryContainer else colorScheme.onSecondaryContainer,
           )
         }
       }
@@ -1442,7 +1442,7 @@ private fun SettingsDestinationRowContent(
           text = destination.title,
           style = MaterialTheme.typography.titleMedium.copy(
             fontWeight = if (settingsStyle == SettingsScreenStyle.AuroraBento) FontWeight.Bold else FontWeight.SemiBold,
-            fontSize = 14.5.sp,
+            fontSize = if (settingsStyle == SettingsScreenStyle.Android17Blur) 16.sp else 14.5.sp,
           ),
           color = if (isSelected) colorScheme.primary else colorScheme.onSurface,
           maxLines = 1,
@@ -1462,7 +1462,7 @@ private fun SettingsDestinationRowContent(
 
       Text(
         text = destination.summary,
-        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
         color = colorScheme.onSurfaceVariant,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
