@@ -10,8 +10,15 @@
 package app.video.player.ui.browser.networkstreaming
 
 import app.video.player.ui.components.AppTooltipIconButton
+import app.video.player.ui.liquidglass.rememberSurfaceBorderScale
+import app.video.player.ui.liquidglass.rememberSurfaceInterfaceStyle
+import app.video.player.ui.liquidglass.rememberSurfaceIsDark
+import app.video.player.ui.liquidglass.styledBorderStroke
+import app.video.player.ui.liquidglass.styledSolidBackground
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import app.video.player.ui.utils.NavigationBackHandler as BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -70,6 +77,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -106,6 +114,10 @@ import app.video.player.ui.components.InlineSearchBar
 import app.video.player.ui.icons.AppIcon
 import app.video.player.ui.icons.Icon
 import app.video.player.ui.icons.Icons
+import app.video.player.ui.player.PlaybackIdentity
+import app.video.player.ui.player.PlaybackItem
+import app.video.player.ui.player.PlayerActivity
+import app.video.player.ui.player.PreparedPlaybackLaunchStore
 import app.video.player.ui.player.ytdlp.YtdlpInstallPromptDialog
 import app.video.player.ui.player.ytdlp.YtdlpInstallProgressDialog
 import app.video.player.ui.player.ytdlp.YtdlpManager
@@ -140,7 +152,24 @@ object NetworkStreamingScreen : Screen {
       providedViewModel ?: viewModel(factory = NetworkStreamingViewModel.factory(context.applicationContext as android.app.Application))
     val ytdlPreferences = koinInject<YtdlPreferences>()
     val bookmarkPreferences = koinInject<NetworkBookmarkPreferences>()
+    val downloadPreferences = koinInject<app.video.player.preferences.DownloadPreferences>()
     val linkDownloadCoordinator = koinInject<app.video.player.domain.download.LinkDownloadCoordinator>()
+    val appDownloadManager = koinInject<app.video.player.domain.download.AppDownloadManager>()
+    val socialLinkResolver = koinInject<app.video.player.domain.download.SocialMediaLinkResolver>()
+    val pluginClient = koinInject<app.video.player.domain.plugin.MediaExtractorPluginClient>()
+    val youTubeRepository = koinInject<app.video.player.data.youtube.YouTubeRepository>()
+    val youTubeDownloadHelper = koinInject<app.video.player.data.youtube.YouTubeDownloadHelper>()
+    val downloadsList by appDownloadManager.downloads.collectAsState()
+    val downloadPartsCount by downloadPreferences.downloadPartsCount.collectAsState()
+    val activeDownloadsCount =
+      remember(downloadsList) {
+        downloadsList.count {
+          it.status == app.video.player.domain.download.AppDownloadStatus.RUNNING ||
+            it.status == app.video.player.domain.download.AppDownloadStatus.QUEUED
+        }
+      }
+    val subPagerState = androidx.compose.foundation.pager.rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val subCatAutoHide = app.video.player.ui.browser.components.rememberSubCategoryAutoHideState()
     val connections by viewModel.connections.collectAsState()
     val folderBookmarks by bookmarkPreferences.bookmarks.collectAsState()
     val connectionStatuses by viewModel.connectionStatuses.collectAsState()
@@ -160,13 +189,275 @@ object NetworkStreamingScreen : Screen {
     var ytdlpInstallError by remember { mutableStateOf<String?>(null) }
     var ytdlpInstallJob by remember { mutableStateOf<Job?>(null) }
     var linkPlaybackJob by remember { mutableStateOf<Job?>(null) }
+    var linkDownloadJob by remember { mutableStateOf<Job?>(null) }
+    var showPartsDialog by remember { mutableStateOf(false) }
+    var showWebSniffer by remember { mutableStateOf(false) }
+    var webSnifferInitialUrl by remember { mutableStateOf("") }
+    var webSnifferRefreshTarget by remember { mutableStateOf<app.video.player.domain.download.AppDownload?>(null) }
 
-    fun proceedToPlay(url: String) {
-      if (linkPlaybackJob?.isActive == true) return
+    data class StreamQualityChoice(
+      val label: String,
+      val streamUrl: String,
+      val audioUrl: String? = null,
+      val headers: Map<String, String> = emptyMap(),
+      val height: Int = 0,
+      val isAudioOnly: Boolean = false,
+      val isHls: Boolean = false,
+    )
+    var streamPickerTitle by remember { mutableStateOf("") }
+    var streamPickerSourceUrl by remember { mutableStateOf("") }
+    var streamPickerChoices by remember { mutableStateOf<List<StreamQualityChoice>>(emptyList()) }
+    var streamPickerOnClear by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var streamPickerIsDownload by remember { mutableStateOf(false) }
+    var streamPickerFileName by remember { mutableStateOf("") }
+
+    // YouTube Download Quality Picker state
+    var ytPickerVideo by remember { mutableStateOf<app.video.player.data.youtube.YouTubeVideoItem?>(null) }
+    var ytPickerQualities by remember { mutableStateOf<List<app.video.player.data.youtube.YouTubeQualityOption>>(emptyList()) }
+    var ytPickerCaptions by remember { mutableStateOf<List<app.video.player.data.youtube.YouTubeCaptionTrack>>(emptyList()) }
+    var ytPickerLoading by remember { mutableStateOf(false) }
+    var ytPickerError by remember { mutableStateOf<String?>(null) }
+    var ytPickerSourceUrl by remember { mutableStateOf("") }
+    var ytPickerOnClear by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var ytPickerJob by remember { mutableStateOf<Job?>(null) }
+
+    fun closeYouTubePicker() {
+      ytPickerJob?.cancel()
+      ytPickerJob = null
+      ytPickerVideo = null
+      ytPickerQualities = emptyList()
+      ytPickerCaptions = emptyList()
+      ytPickerLoading = false
+      ytPickerError = null
+      ytPickerSourceUrl = ""
+      ytPickerOnClear = null
+    }
+
+    fun openYouTubeQualityPicker(
+      ytId: String,
+      sourceUrl: String,
+      onSuccessClear: () -> Unit = {},
+    ) {
+      ytPickerJob?.cancel()
+      ytPickerSourceUrl = sourceUrl
+      ytPickerOnClear = onSuccessClear
+      ytPickerVideo =
+        app.video.player.data.youtube.YouTubeVideoItem(
+          videoId = ytId,
+          title = "Loading YouTube video…",
+          channelName = "",
+        )
+      ytPickerQualities = emptyList()
+      ytPickerCaptions = emptyList()
+      ytPickerLoading = true
+      ytPickerError = null
+      ytPickerJob =
+        coroutineScope.launch {
+          var result = youTubeRepository.resolveStream(ytId, includeMetadata = false, requireDirectStreams = true)
+          var resolved = result.getOrNull()
+          // Option A: if only HLS (or empty) came back, force a fresh retry once for direct streams.
+          if (resolved != null && resolved.qualities.none { !it.isHls }) {
+            val retryResult =
+              youTubeRepository.resolveStream(
+                ytId,
+                forceRefresh = true,
+                includeMetadata = false,
+                requireDirectStreams = true,
+              )
+            if (retryResult.isSuccess) {
+              result = retryResult
+              resolved = retryResult.getOrNull()
+            }
+          }
+          result
+            .onSuccess { stream ->
+              val direct = stream.qualities.filterNot { it.isHls }
+              // Option B: fall back to HLS qualities when direct MP4/adaptive formats are unavailable.
+              val downloadable = direct.ifEmpty { stream.qualities }
+              ytPickerVideo = stream.video
+              ytPickerQualities = downloadable
+              ytPickerCaptions = stream.captions
+              ytPickerLoading = false
+              ytPickerError =
+                if (downloadable.isEmpty()) {
+                  "No downloadable streams found for this video. Try Retry or open in the WebView browser."
+                } else {
+                  null
+                }
+            }.onFailure { err ->
+              ytPickerLoading = false
+              ytPickerError = err.message ?: "Unable to load quality options"
+            }
+        }
+    }
+
+    fun showToast(message: String) {
+      app.video.player.ui.components.AppToast
+        .makeText(context, message, app.video.player.ui.components.AppToast.LENGTH_SHORT)
+        .show()
+    }
+
+    fun extractYouTubeVideoId(raw: String): String? =
+      Regex("""(?:[?&]v=|youtu\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})""")
+        .find(raw.trim())
+        ?.groupValues
+        ?.getOrNull(1)
+
+    fun playStreamWithOptionalAudio(
+      videoUrl: String,
+      audioUrl: String?,
+      title: String?,
+      headers: Map<String, String>?,
+      launchSource: String,
+      qualities: List<app.video.player.data.youtube.YouTubeQualityOption> = emptyList(),
+      selectedQualityLabel: String? = null,
+      isAudioOnly: Boolean = false,
+    ) {
+      val trimmedAudio = audioUrl?.trim()?.takeIf { it.isNotEmpty() && it != videoUrl }
+      val hasMultipleQualities = qualities.count { !it.isAudioOnly } > 1
+      if (trimmedAudio == null && !hasMultipleQualities && !isAudioOnly) {
+        MediaUtils.playFile(
+          source = videoUrl,
+          context = context,
+          launchSource = launchSource,
+          title = title,
+          headers = headers?.takeIf { it.isNotEmpty() },
+        )
+        return
+      }
+      val item =
+        PlaybackItem(
+          stableId = PlaybackIdentity.forUri(videoUrl),
+          originalUri = videoUrl,
+          playableUri = videoUrl,
+          title = title?.takeIf { it.isNotBlank() },
+          mimeType = if (isAudioOnly) "audio/*" else "video/*",
+          headers = headers.orEmpty(),
+          externalAudioUrl = trimmedAudio,
+          youtubeQualities = qualities,
+          selectedYoutubeQualityLabel = selectedQualityLabel,
+          preferAudioMode = isAudioOnly,
+        )
+      val token = PreparedPlaybackLaunchStore.stage(items = listOf(item), currentIndex = 0, isExplicitQueue = true)
+      val uri = Uri.parse(videoUrl)
+      val intent =
+        Intent(Intent.ACTION_VIEW, uri).apply {
+          setClass(context, PlayerActivity::class.java)
+          putExtra("internal_launch", true)
+          putExtra("launch_source", launchSource)
+          putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_QUEUE, true)
+          putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_TOKEN, token)
+          putExtra("playlist_index", 0)
+          putExtra("is_audio", isAudioOnly)
+          title?.takeIf { it.isNotBlank() }?.let { putExtra("title", it) }
+          setDataAndType(uri, if (isAudioOnly) "audio/*" else "video/*")
+          if (context !is android.app.Activity) {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+        }
+      context.startActivity(intent)
+    }
+
+    fun proceedToPlay(url: String, onSuccessClear: () -> Unit = {}) {
+      if (linkPlaybackJob?.isActive == true || linkDownloadJob?.isActive == true) return
       linkPlaybackJob =
         coroutineScope.launch {
           try {
-            val resolved = HttpUtils.resolveDirectStreamUrl(url)
+            val trimmedUrl = url.trim()
+            val ytId = if (HttpUtils.isYouTubeUrl(trimmedUrl)) extractYouTubeVideoId(trimmedUrl) else null
+            if (!ytId.isNullOrBlank()) {
+              youTubeRepository.resolveStream(ytId, includeMetadata = false, requireDirectStreams = false)
+                .onSuccess { res ->
+                  val choices =
+                    res.qualities
+                      .filter { it.videoUrl.isNotBlank() }
+                      .sortedWith(
+                        compareBy<app.video.player.data.youtube.YouTubeQualityOption> { it.isAudioOnly }
+                          .thenByDescending { it.height },
+                      )
+                      .distinctBy { if (it.isAudioOnly) "audio" else "${it.height}p" }
+                      .map { q ->
+                        val hdrs =
+                          buildMap<String, String> {
+                            q.userAgent?.takeIf { it.isNotBlank() }?.let { put("User-Agent", it) }
+                          }
+                        StreamQualityChoice(
+                          label = if (q.isAudioOnly) "Audio only · ${q.label}" else q.label,
+                          streamUrl = q.videoUrl,
+                          audioUrl = q.audioUrl?.takeIf { it.isNotBlank() },
+                          headers = hdrs,
+                          height = q.height,
+                          isAudioOnly = q.isAudioOnly,
+                          isHls = q.isHls,
+                        )
+                      }
+                  if (choices.size > 1) {
+                    streamPickerIsDownload = false
+                    streamPickerTitle = res.video.title
+                    streamPickerSourceUrl = trimmedUrl
+                    streamPickerChoices = choices
+                    streamPickerOnClear = onSuccessClear
+                  } else if (choices.size == 1) {
+                    val only = choices.first()
+                    viewModel.recordSubmittedLink(trimmedUrl, res.video.title)
+                    playStreamWithOptionalAudio(
+                      videoUrl = only.streamUrl,
+                      audioUrl = only.audioUrl,
+                      title = res.video.title,
+                      headers = only.headers.takeIf { it.isNotEmpty() },
+                      launchSource = "network_stream",
+                    )
+                    onSuccessClear()
+                  } else {
+                    showToast("No playable YouTube stream found")
+                  }
+                }.onFailure { err ->
+                  showToast(err.message ?: "Unable to resolve YouTube stream")
+                }
+              return@launch
+            }
+
+            if (socialLinkResolver.isSocialLink(trimmedUrl)) {
+              socialLinkResolver.resolve(trimmedUrl).onSuccess { social ->
+                if (social.qualities.size > 1) {
+                  streamPickerIsDownload = false
+                  streamPickerTitle = social.title
+                  streamPickerSourceUrl = trimmedUrl
+                  streamPickerChoices =
+                    social.qualities.map { q ->
+                      StreamQualityChoice(
+                        label = q.label,
+                        streamUrl = q.streamUrl,
+                        audioUrl = q.audioUrl,
+                        headers = social.headers,
+                        height = q.height,
+                        isAudioOnly = q.isAudioOnly,
+                        isHls = q.ext.equals("m3u8", ignoreCase = true) || q.streamUrl.contains(".m3u8", ignoreCase = true),
+                      )
+                    }
+                  streamPickerOnClear = onSuccessClear
+                } else {
+                  viewModel.recordSubmittedLink(trimmedUrl, social.title)
+                  playStreamWithOptionalAudio(
+                    videoUrl = social.streamUrl,
+                    audioUrl = social.audioUrl,
+                    title = social.title,
+                    headers = social.headers.takeIf { it.isNotEmpty() },
+                    launchSource = "network_stream",
+                  )
+                  onSuccessClear()
+                }
+              }.onFailure {
+                val platform = socialLinkResolver.detectPlatform(trimmedUrl) ?: "video"
+                showToast("Opening $platform in browser — play video to stream")
+                webSnifferRefreshTarget = null
+                webSnifferInitialUrl = trimmedUrl
+                showWebSniffer = true
+              }
+              return@launch
+            }
+
+            val resolved = HttpUtils.resolveDirectStreamUrl(trimmedUrl)
             val playableSource = resolved.streamUrl
             val resolvedTitle = resolved.title
 
@@ -176,47 +467,316 @@ object NetworkStreamingScreen : Screen {
               } else {
                 null
               }
-            viewModel.recordSubmittedLink(playableSource, resolvedTitle)
             if (extractedPlaylist != null) {
+              viewModel.recordSubmittedLink(playableSource, resolvedTitle)
               YtdlpManager.playPlaylist(context, extractedPlaylist, "network_stream")
-            } else {
-              val streamHeaders =
-                if (playableSource != url.trim() &&
-                  (playableSource.startsWith("http://", ignoreCase = true) ||
-                    playableSource.startsWith("https://", ignoreCase = true))
-                ) {
-                  buildMap<String, String> {
-                    put(
-                      "User-Agent",
-                      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                    )
-                    if (url.trim().startsWith("http", ignoreCase = true)) {
-                      put("Referer", url.trim())
-                    }
-                  }
-                } else {
-                  null
-                }
-              MediaUtils.playFile(
-                playableSource,
-                context,
-                "network_stream",
-                title = resolvedTitle,
-                headers = streamHeaders,
-              )
+              onSuccessClear()
+              return@launch
             }
+
+            val pathLower = runCatching { Uri.parse(playableSource).path?.lowercase().orEmpty() }.getOrDefault("")
+            val isManifest = pathLower.endsWith(".m3u8") || pathLower.endsWith(".mpd")
+            val hasDirectExt =
+              pathLower.endsWith(".mp4") || pathLower.endsWith(".m4v") || pathLower.endsWith(".mkv") ||
+                pathLower.endsWith(".webm") || pathLower.endsWith(".mov") || pathLower.endsWith(".avi") ||
+                pathLower.endsWith(".m4a") || pathLower.endsWith(".aac") || pathLower.endsWith(".opus") ||
+                pathLower.endsWith(".ogg") || pathLower.endsWith(".mp3") || pathLower.endsWith(".flac")
+            val looksDirect =
+              isManifest || resolved.isConfirmedDirect || hasDirectExt || playableSource != trimmedUrl
+
+            if (!looksDirect && (trimmedUrl.startsWith("http://", ignoreCase = true) || trimmedUrl.startsWith("https://", ignoreCase = true))) {
+              // Fall back to the universal resolver (Cobalt API / yt-dlp plugin / OpenGraph+DASH)
+              // so HTML video pages never get handed directly to mpv as "unrecognized file format".
+              socialLinkResolver.resolve(trimmedUrl).onSuccess { social ->
+                if (social.qualities.size > 1) {
+                  streamPickerIsDownload = false
+                  streamPickerTitle = social.title
+                  streamPickerSourceUrl = trimmedUrl
+                  streamPickerChoices =
+                    social.qualities.map { q ->
+                      StreamQualityChoice(
+                        label = q.label,
+                        streamUrl = q.streamUrl,
+                        audioUrl = q.audioUrl,
+                        headers = social.headers,
+                        height = q.height,
+                        isAudioOnly = q.isAudioOnly,
+                        isHls = q.ext.equals("m3u8", ignoreCase = true) || q.streamUrl.contains(".m3u8", ignoreCase = true),
+                      )
+                    }
+                  streamPickerOnClear = onSuccessClear
+                } else {
+                  viewModel.recordSubmittedLink(trimmedUrl, social.title)
+                  playStreamWithOptionalAudio(
+                    videoUrl = social.streamUrl,
+                    audioUrl = social.audioUrl,
+                    title = social.title,
+                    headers = social.headers.takeIf { it.isNotEmpty() },
+                    launchSource = "network_stream",
+                  )
+                  onSuccessClear()
+                }
+              }.onFailure {
+                showToast("Opening in browser — play video to stream")
+                webSnifferRefreshTarget = null
+                webSnifferInitialUrl = trimmedUrl
+                showWebSniffer = true
+              }
+              return@launch
+            }
+
+            viewModel.recordSubmittedLink(playableSource, resolvedTitle)
+            val streamHeaders =
+              if (playableSource != trimmedUrl &&
+                (playableSource.startsWith("http://", ignoreCase = true) ||
+                  playableSource.startsWith("https://", ignoreCase = true))
+              ) {
+                buildMap<String, String> {
+                  put(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                  )
+                  if (trimmedUrl.startsWith("http", ignoreCase = true)) put("Referer", trimmedUrl)
+                }
+              } else {
+                null
+              }
+            MediaUtils.playFile(
+              playableSource,
+              context,
+              "network_stream",
+              title = resolvedTitle,
+              headers = streamHeaders,
+            )
+            onSuccessClear()
           } finally {
             linkPlaybackJob = null
           }
         }
     }
 
-    fun playLinkGatingYtdlp(url: String) {
+    fun isPluginReady(): Boolean {
+      val installedPluginPkg = pluginClient.findInstalledPackage() ?: return false
+      return downloadPreferences.mediaExtractorPluginEnabled.get() &&
+        pluginClient.status.value !is app.video.player.domain.plugin.PluginStatus.Unresponsive &&
+        pluginClient.isSignatureTrusted(installedPluginPkg)
+    }
+
+    fun downloadLink(url: String, onSuccessClear: () -> Unit = {}) {
+      if (linkDownloadJob?.isActive == true || linkPlaybackJob?.isActive == true) return
+      val trimmedUrl = url.trim()
+      if (!trimmedUrl.startsWith("http://", ignoreCase = true) && !trimmedUrl.startsWith("https://", ignoreCase = true)) {
+        showToast("Enter a valid HTTP/HTTPS video link to download")
+        return
+      }
+      linkDownloadJob =
+        coroutineScope.launch {
+          try {
+            val ytId = if (HttpUtils.isYouTubeUrl(trimmedUrl)) extractYouTubeVideoId(trimmedUrl) else null
+            if (!ytId.isNullOrBlank()) {
+              openYouTubeQualityPicker(ytId, trimmedUrl, onSuccessClear)
+              return@launch
+            }
+
+            val label = socialLinkResolver.detectPlatform(trimmedUrl) ?: "video"
+
+            suspend fun enqueueResolved(
+              social: app.video.player.domain.download.ResolvedSocialMedia,
+              allowPluginForManifest: Boolean,
+            ): Boolean {
+              if (app.video.player.domain.download.MediaUrlClassifier.isManifestUrl(social.streamUrl)) {
+                if (allowPluginForManifest && isPluginReady()) {
+                  showToast("Downloading $label stream via Media Plugin (yt-dlp + FFmpeg)...")
+                  appDownloadManager.enqueuePluginDownload(
+                    url = trimmedUrl,
+                    directory = appDownloadManager.locations.linksDir(),
+                    title = social.title.ifBlank { "$label video" },
+                    pluginClient = pluginClient,
+                    sourceUrl = trimmedUrl,
+                    onFallback = { reason ->
+                      android.util.Log.e("NetworkStreaming", "Plugin manifest fallback for $label: $reason")
+                      showToast("Opening $label in browser — play video to stream/download")
+                      webSnifferRefreshTarget = null
+                      webSnifferInitialUrl = trimmedUrl
+                      showWebSniffer = true
+                    },
+                  )
+                  viewModel.recordSubmittedLink(trimmedUrl, social.title)
+                  onSuccessClear()
+                  coroutineScope.launch { subPagerState.animateScrollToPage(1) }
+                  return true
+                }
+                return false
+              }
+              val meta =
+                app.video.player.domain.download.DownloadMetadata(
+                  source = app.video.player.domain.download.DownloadSources.LINK,
+                  title = social.title,
+                  sourceUrl = trimmedUrl,
+                )
+              if (!social.audioUrl.isNullOrBlank()) {
+                appDownloadManager.enqueueMuxedVideoAndAudio(
+                  videoUrl = social.streamUrl,
+                  audioUrl = social.audioUrl,
+                  directory = appDownloadManager.locations.linksDir(),
+                  fileName = social.suggestedFileName,
+                  meta = meta,
+                  headers = social.headers,
+                  alternateVideoUrls = social.alternateVideoUrls,
+                )
+                showToast("Downloading & mixing ${social.title} (video + audio)")
+              } else {
+                appDownloadManager.enqueueVideo(
+                  url = social.streamUrl,
+                  directory = appDownloadManager.locations.linksDir(),
+                  fileName = social.suggestedFileName,
+                  meta = meta,
+                  headers = social.headers,
+                )
+                showToast("Downloading ${social.title}")
+              }
+              viewModel.recordSubmittedLink(trimmedUrl, social.title)
+              onSuccessClear()
+              return true
+            }
+
+            suspend fun runBuiltInDownload(allowManifestPluginRetry: Boolean = false) {
+              showToast("Extracting $label...")
+              socialLinkResolver.resolve(trimmedUrl).onSuccess { social ->
+                if (!enqueueResolved(social, allowPluginForManifest = allowManifestPluginRetry)) {
+                  showToast("HLS/DASH stream — install Media Plugin or open in browser to stream")
+                  webSnifferRefreshTarget = null
+                  webSnifferInitialUrl = trimmedUrl
+                  showWebSniffer = true
+                }
+              }.onFailure {
+                showToast("Opening $label in browser — play video to download")
+                webSnifferRefreshTarget = null
+                webSnifferInitialUrl = trimmedUrl
+                showWebSniffer = true
+              }
+            }
+
+            // For non-social links, fast-path plain direct media files (.mp4/.mkv/.webm/etc.) straight
+            // to the multi-part HTTP downloader; send everything else through yt-dlp + FFmpeg universally.
+            if (!socialLinkResolver.isSocialLink(trimmedUrl)) {
+              val resolved = HttpUtils.resolveDirectStreamUrl(trimmedUrl)
+              val directUrl = resolved.streamUrl
+              val pathLower = runCatching { Uri.parse(directUrl).path?.lowercase().orEmpty() }.getOrDefault("")
+              val isManifest = app.video.player.domain.download.MediaUrlClassifier.isManifestUrl(directUrl)
+              val hasDirectExt =
+                pathLower.endsWith(".mp4") || pathLower.endsWith(".m4v") || pathLower.endsWith(".mkv") ||
+                  pathLower.endsWith(".webm") || pathLower.endsWith(".mov") || pathLower.endsWith(".avi") ||
+                  pathLower.endsWith(".m4a") || pathLower.endsWith(".aac") || pathLower.endsWith(".opus") ||
+                  pathLower.endsWith(".ogg") || pathLower.endsWith(".mp3") || pathLower.endsWith(".flac")
+              val looksDirect =
+                !isManifest && (resolved.isConfirmedDirect || hasDirectExt || directUrl != trimmedUrl)
+              if (looksDirect) {
+                val route =
+                  linkDownloadCoordinator.enqueue(
+                    url = directUrl,
+                    title = resolved.title,
+                    forceDirect = resolved.isConfirmedDirect || directUrl != trimmedUrl,
+                    sourceUrl = trimmedUrl,
+                  )
+                if (route == app.video.player.domain.download.LinkDownloadCoordinator.Route.UNSUPPORTED) {
+                  showToast(context.getString(R.string.downloads_link_unsupported))
+                } else {
+                  viewModel.recordSubmittedLink(trimmedUrl, resolved.title)
+                  showToast(context.getString(R.string.downloads_started))
+                  onSuccessClear()
+                }
+                return@launch
+              }
+            }
+
+            if (isPluginReady()) {
+              showToast("Fetching available qualities for $label...")
+              val resolved = socialLinkResolver.resolve(trimmedUrl).getOrNull()
+              if (resolved != null && resolved.qualities.size > 1) {
+                streamPickerIsDownload = true
+                streamPickerTitle = resolved.title.ifBlank { "$label video" }
+                streamPickerFileName = resolved.title.ifBlank { "$label video" }
+                streamPickerSourceUrl = trimmedUrl
+                streamPickerChoices =
+                  resolved.qualities.map { q ->
+                    StreamQualityChoice(
+                      label = q.label,
+                      streamUrl = q.streamUrl,
+                      audioUrl = q.audioUrl,
+                      headers = resolved.headers,
+                      height = q.height,
+                      isAudioOnly = q.isAudioOnly,
+                      isHls = q.ext.equals("m3u8", ignoreCase = true) || q.streamUrl.contains(".m3u8", ignoreCase = true),
+                    )
+                  }
+                streamPickerOnClear = onSuccessClear
+                return@launch
+              }
+              val dlTitle = resolved?.title?.ifBlank { "$label video" } ?: "$label video"
+              showToast("Downloading $dlTitle via Media Plugin (yt-dlp + FFmpeg)...")
+              appDownloadManager.enqueuePluginDownload(
+                url = trimmedUrl,
+                directory = appDownloadManager.locations.linksDir(),
+                title = dlTitle,
+                pluginClient = pluginClient,
+                sourceUrl = trimmedUrl,
+                onFallback = { reason ->
+                  android.util.Log.e("NetworkStreaming", "Plugin fallback for $label: $reason")
+                  showToast("Plugin failed ($reason) — trying built-in extractor")
+                  coroutineScope.launch { runBuiltInDownload(allowManifestPluginRetry = false) }
+                },
+              )
+              viewModel.recordSubmittedLink(trimmedUrl, dlTitle)
+              onSuccessClear()
+              coroutineScope.launch { subPagerState.animateScrollToPage(1) }
+            } else {
+              runBuiltInDownload(allowManifestPluginRetry = false)
+            }
+          } finally {
+            linkDownloadJob = null
+          }
+        }
+    }
+
+    fun autoRefreshDownload(download: app.video.player.domain.download.AppDownload) {
+      val src = download.entity.sourceUrl?.takeIf { it.isNotBlank() } ?: download.entity.url
+      showToast("Refreshing download link...")
+      coroutineScope.launch {
+        val ytId = if (HttpUtils.isYouTubeUrl(src)) extractYouTubeVideoId(src) else null
+        if (!ytId.isNullOrBlank()) {
+          youTubeRepository.resolveStream(ytId, includeMetadata = false, requireDirectStreams = true)
+            .onSuccess { res ->
+              val picked = res.qualities.filterNot { it.isHls }.firstOrNull { !it.isAudioOnly } ?: res.qualities.firstOrNull()
+              if (picked != null && picked.videoUrl.isNotBlank()) {
+                val headers = picked.userAgent?.takeIf { it.isNotBlank() }?.let { mapOf("User-Agent" to it) } ?: emptyMap()
+                appDownloadManager.replaceUrlAndResume(download.entity.id, picked.videoUrl, headers)
+                showToast("Link refreshed — resuming!")
+              } else {
+                showToast("No fresh link found; try Paste link or Page")
+              }
+            }.onFailure { showToast("Refresh failed — try Paste link or Page") }
+          return@launch
+        }
+        if (socialLinkResolver.isSocialLink(src)) {
+          socialLinkResolver.resolve(src).onSuccess { social ->
+            appDownloadManager.replaceUrlAndResume(download.entity.id, social.streamUrl, social.headers)
+            showToast("Link refreshed — resuming!")
+          }.onFailure { showToast("Refresh failed — try Paste link or Page") }
+          return@launch
+        }
+        val resolved = HttpUtils.resolveDirectStreamUrl(src)
+        appDownloadManager.replaceUrlAndResume(download.entity.id, resolved.streamUrl)
+        showToast("Retrying download...")
+      }
+    }
+
+    fun playLinkGatingYtdlp(url: String, onSuccessClear: () -> Unit = {}) {
       if (YtdlpManager.requiresYtdlp(url) && !YtdlpManager.isInstalled(context)) {
         pendingYtdlpUrl = url
         showYtdlpInstallPrompt = true
       } else {
-        proceedToPlay(url)
+        proceedToPlay(url, onSuccessClear)
       }
     }
 
@@ -225,6 +785,9 @@ object NetworkStreamingScreen : Screen {
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(isSearching) {
       if (isSearching) focusRequester.requestFocus()
+    }
+    LaunchedEffect(subPagerState.currentPage, isSearching) {
+      subCatAutoHide.show()
     }
 
     val filteredConnections =
@@ -339,7 +902,7 @@ object NetworkStreamingScreen : Screen {
                 onSortClick = null,
                 onSearchClick = null,
                 onSettingsClick = {
-                  backstack.navigateTo(app.video.player.ui.preferences.PreferencesScreen)
+                  backstack.navigateTo(app.video.player.ui.preferences.DownloaderPreferencesScreen)
                 },
                 onDeleteClick = null,
                 onRenameClick = null,
@@ -350,7 +913,75 @@ object NetworkStreamingScreen : Screen {
                 onSelectAll = null,
                 onInvertSelection = null,
                 onDeselectAll = null,
-                additionalActions = {},
+                additionalActions = {
+                  AppTooltipIconButton(
+                    tooltipTitle = "Built-in Browser",
+                    tooltipDescription = "Open webpage and catch video links",
+                    onClick = {
+                      webSnifferRefreshTarget = null
+                      webSnifferInitialUrl = ""
+                      showWebSniffer = true
+                    },
+                  ) {
+                    Icon(
+                      imageVector = Icons.RoundedFilled.Language,
+                      contentDescription = "Open built-in browser",
+                      modifier = Modifier.size(21.dp),
+                    )
+                  }
+                },
+                subCategoryVisible = subCatAutoHide.visible,
+                subCategoryContent = {
+                  Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    listOf("Streaming", "Downloads").forEachIndexed { index, label ->
+                      val selected = subPagerState.currentPage == index
+                      Surface(
+                        onClick = {
+                          coroutineScope.launch { subPagerState.animateScrollToPage(index) }
+                        },
+                        shape = CircleShape,
+                        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                      ) {
+                        Row(
+                          modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                          verticalAlignment = Alignment.CenterVertically,
+                          horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                          Icon(
+                            imageVector = if (index == 0) Icons.RoundedFilled.Link else Icons.RoundedFilled.Download,
+                            contentDescription = null,
+                            tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp),
+                          )
+                          Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                          )
+                          if (index == 1 && activeDownloadsCount > 0) {
+                            Surface(
+                              shape = CircleShape,
+                              color = if (selected) Color.White.copy(alpha = 0.25f) else MaterialTheme.colorScheme.primary,
+                            ) {
+                              Text(
+                                text = activeDownloadsCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                              )
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
               )
             }
           }
@@ -367,60 +998,451 @@ object NetworkStreamingScreen : Screen {
           Modifier
             .fillMaxSize()
             .then(topBarSourceModifier)
-            .padding(padding.withoutTop()),
+            .padding(padding.withoutTop())
+            .nestedScroll(subCatAutoHide.nestedScrollConnection),
       ) {
-        LocalNetworkContent(
-          connections = filteredConnections,
-          bookmarks = filteredFolderBookmarks,
-          connectionStatuses = connectionStatuses,
-          recentLinks = filteredRecentLinks,
-          isPreparingLink =
-            showYtdlpInstallPrompt ||
-              showYtdlpInstallProgress ||
-              linkPlaybackJob?.isActive == true,
-          onPlayLink = { url ->
-            val playableSource = url.trim()
-            playLinkGatingYtdlp(playableSource)
-          },
-          onPlayRecent = { entry ->
-            viewModel.recordExistingLinkPlayed(entry.stableKey)
-            MediaUtils.playFile(
-              source = entry.canonicalSourceUri,
-              context = context,
-              launchSource = "network_recent",
-              title = entry.fileName,
+        app.video.player.ui.utils.NavigationPager(
+          state = subPagerState,
+          allowNestedSwipes = true,
+          modifier = Modifier.fillMaxSize(),
+        ) { page ->
+          if (page == 0) {
+            LocalNetworkContent(
+              connections = filteredConnections,
+              bookmarks = filteredFolderBookmarks,
+              connectionStatuses = connectionStatuses,
+              recentLinks = filteredRecentLinks,
+              isPreparingLink =
+                showYtdlpInstallPrompt ||
+                  showYtdlpInstallProgress ||
+                  linkPlaybackJob?.isActive == true,
+              isDownloadingLink = linkDownloadJob?.isActive == true,
+              downloadPartsCount = downloadPartsCount,
+              onOpenPartsDialog = { showPartsDialog = true },
+              onPlayLink = { url, onClear ->
+                playLinkGatingYtdlp(url.trim(), onClear)
+              },
+              onDownloadLink = { url, onClear ->
+                downloadLink(url.trim(), onClear)
+              },
+              onPlayRecent = { entry ->
+                viewModel.recordExistingLinkPlayed(entry.stableKey)
+                MediaUtils.playFile(
+                  source = entry.canonicalSourceUri,
+                  context = context,
+                  launchSource = "network_recent",
+                  title = entry.fileName,
+                )
+              },
+              onRenameRecent = { entry -> renamingEntry = entry },
+              onDeleteRecent = viewModel::deleteStreamEntry,
+              onConnect = { viewModel.connect(it) },
+              onDisconnect = { viewModel.disconnect(it) },
+              onEdit = { editingConnection = it },
+              onDelete = { viewModel.deleteConnection(it) },
+              onBrowse = { conn, status ->
+                if (status?.isConnected == true) {
+                  backstack.navigateTo(
+                    NetworkBrowserScreen(
+                      connectionId = conn.id,
+                      connectionName = conn.name,
+                      currentPath = "/",
+                    ),
+                  )
+                }
+              },
+              onAutoConnectChange = { conn, autoConnect ->
+                viewModel.updateConnection(conn.copy(autoConnect = autoConnect))
+              },
+              onOpenBookmark = { item ->
+                backstack.navigateTo(
+                  NetworkBrowserScreen(
+                    connectionId = item.connection.id,
+                    connectionName = item.connection.name,
+                    currentPath = item.bookmark.path,
+                  ),
+                )
+              },
+              onManageBookmarks = { backstack.navigateTo(NetworkBookmarksScreen) },
+            )
+          } else {
+            StreamDownloadsContent(
+              onAutoRefreshLink = ::autoRefreshDownload,
+              onOpenPageToRefresh = { download ->
+                webSnifferRefreshTarget = download
+                webSnifferInitialUrl = download.entity.sourceUrl ?: download.entity.url
+                showWebSniffer = true
+              },
+              onManualReplaceLink = { download, freshUrl ->
+                appDownloadManager.replaceUrlAndResume(download.entity.id, freshUrl)
+                showToast("Updated link — resuming!")
+              },
+            )
+          }
+        }
+      }
+
+      if (streamPickerChoices.isNotEmpty()) {
+        app.video.player.presentation.components.AppAlertDialog(
+          onDismissRequest = { streamPickerChoices = emptyList() },
+          title = {
+            Text(
+              text = if (streamPickerIsDownload) "Choose download quality" else "Choose stream quality",
+              fontWeight = FontWeight.Bold,
             )
           },
-          onRenameRecent = { entry -> renamingEntry = entry },
-          onDeleteRecent = viewModel::deleteStreamEntry,
-          onConnect = { viewModel.connect(it) },
-          onDisconnect = { viewModel.disconnect(it) },
-          onEdit = { editingConnection = it },
-          onDelete = { viewModel.deleteConnection(it) },
-          onBrowse = { conn, status ->
-            if (status?.isConnected == true) {
-              backstack.navigateTo(
-                NetworkBrowserScreen(
-                  connectionId = conn.id,
-                  connectionName = conn.name,
-                  currentPath = "/",
-                ),
+          text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              if (streamPickerIsDownload) {
+                OutlinedTextField(
+                  value = streamPickerFileName,
+                  onValueChange = { streamPickerFileName = it },
+                  label = { Text("File name") },
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth(),
+                )
+              } else if (streamPickerTitle.isNotBlank()) {
+                Text(
+                  text = streamPickerTitle,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              LazyColumn(
+                modifier = Modifier.fillMaxWidth().height(260.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                items(streamPickerChoices, key = { "${it.label}_${it.streamUrl}" }) { choice ->
+                  Surface(
+                    onClick = {
+                      val src = streamPickerSourceUrl
+                      val title = if (streamPickerIsDownload) streamPickerFileName.trim().ifBlank { streamPickerTitle } else streamPickerTitle
+                      val isDl = streamPickerIsDownload
+                      val clearCb = streamPickerOnClear
+                      val allChoices = streamPickerChoices
+                      streamPickerChoices = emptyList()
+                      streamPickerOnClear = null
+                      viewModel.recordSubmittedLink(src, title)
+                      if (isDl) {
+                        val fmtSel =
+                          when {
+                            choice.isAudioOnly -> "bestaudio[ext=m4a]/bestaudio/b"
+                            choice.height > 0 -> "bv*[height<=${choice.height}][ext=mp4]+ba[ext=m4a]/bv*[height<=${choice.height}]+ba/b[height<=${choice.height}]/bv*+ba/b"
+                            else -> "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b"
+                          }
+                        // Always pass the real video page URL (not raw CDN sub-playlist index-v1-a1.m3u8)
+                        // so yt-dlp uses its native site extractor and avoids HTTP 412 / generic fallback.
+                        val pageIsReal =
+                          src.startsWith("http", ignoreCase = true) &&
+                            !src.substringBefore('?').substringBefore('#').lowercase().let { it.endsWith(".m3u8") || it.endsWith(".mpd") }
+                        val targetUrl = if (pageIsReal) src else choice.streamUrl
+                        val effectiveHeaders =
+                          buildMap<String, String> {
+                            putAll(choice.headers)
+                            if (entries.none { it.key.equals("Referer", ignoreCase = true) } && pageIsReal) {
+                              put("Referer", src)
+                            }
+                          }
+                        if (isPluginReady()) {
+                          appDownloadManager.enqueuePluginDownload(
+                            url = targetUrl,
+                            directory = appDownloadManager.locations.linksDir(),
+                            title = title,
+                            pluginClient = pluginClient,
+                            sourceUrl = src.ifBlank { targetUrl },
+                            formatSelector = fmtSel,
+                            headers = effectiveHeaders,
+                            keepRowOnFailure = true,
+                            onFallback = { reason ->
+                              android.util.Log.e("NetworkStreaming", "Plugin quality download failed: $reason")
+                              showToast("Download failed ($reason)")
+                            },
+                          )
+                          showToast("Downloading $title (${choice.label})...")
+                          coroutineScope.launch { subPagerState.animateScrollToPage(1) }
+                        } else if (!choice.audioUrl.isNullOrBlank()) {
+                          appDownloadManager.enqueueMuxedVideoAndAudio(
+                            videoUrl = choice.streamUrl,
+                            audioUrl = choice.audioUrl,
+                            directory = appDownloadManager.locations.linksDir(),
+                            fileName = app.video.player.domain.download.SocialMediaLinkResolver.buildSafeFileName(title, choice.streamUrl),
+                            meta =
+                              app.video.player.domain.download.DownloadMetadata(
+                                source = app.video.player.domain.download.DownloadSources.LINK,
+                                title = title,
+                                sourceUrl = src,
+                              ),
+                            headers = choice.headers,
+                          )
+                          showToast("Downloading & mixing $title (${choice.label})...")
+                          coroutineScope.launch { subPagerState.animateScrollToPage(1) }
+                        } else {
+                          appDownloadManager.enqueueVideo(
+                            url = choice.streamUrl,
+                            directory = appDownloadManager.locations.linksDir(),
+                            fileName = app.video.player.domain.download.SocialMediaLinkResolver.buildSafeFileName(title, choice.streamUrl),
+                            meta =
+                              app.video.player.domain.download.DownloadMetadata(
+                                source = app.video.player.domain.download.DownloadSources.LINK,
+                                title = title,
+                                sourceUrl = src,
+                              ),
+                            headers = choice.headers,
+                          )
+                          showToast("Downloading $title (${choice.label})...")
+                          coroutineScope.launch { subPagerState.animateScrollToPage(1) }
+                        }
+                      } else {
+                        val playerQualities =
+                          allChoices.map { c ->
+                            app.video.player.data.youtube.YouTubeQualityOption(
+                              label = c.label,
+                              height = c.height,
+                              videoUrl = c.streamUrl,
+                              audioUrl = c.audioUrl,
+                              isAudioOnly = c.isAudioOnly,
+                              isHls = c.isHls,
+                            )
+                          }
+                        playStreamWithOptionalAudio(
+                          videoUrl = choice.streamUrl,
+                          audioUrl = choice.audioUrl,
+                          title = title,
+                          headers = choice.headers.takeIf { it.isNotEmpty() },
+                          launchSource = "network_stream",
+                          qualities = playerQualities,
+                          selectedQualityLabel = choice.label,
+                          isAudioOnly = choice.isAudioOnly,
+                        )
+                      }
+                      clearCb?.invoke()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth(),
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                      Text(
+                        text = choice.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                      )
+                      Icon(
+                        if (streamPickerIsDownload) Icons.RoundedFilled.Download else Icons.RoundedFilled.PlayArrow,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          },
+          confirmButton = {},
+          dismissButton = {
+            app.video.player.presentation.components.AppDialogTextButton(
+              onClick = { streamPickerChoices = emptyList() },
+            ) {
+              Text("Cancel")
+            }
+          },
+        )
+      }
+
+      ytPickerVideo?.let { pickerVideo ->
+        app.video.player.ui.browser.youtube.YouTubeDownloadQualityDialog(
+          video = pickerVideo,
+          qualities = ytPickerQualities,
+          isLoading = ytPickerLoading,
+          errorMessage = ytPickerError,
+          onSelectQuality = { option ->
+            youTubeDownloadHelper.enqueueDownload(pickerVideo, option, ytPickerCaptions)
+            viewModel.recordSubmittedLink(ytPickerSourceUrl, pickerVideo.title)
+            ytPickerOnClear?.invoke()
+            closeYouTubePicker()
+            coroutineScope.launch {
+              subPagerState.animateScrollToPage(1)
+            }
+          },
+          onRetry = {
+            openYouTubeQualityPicker(pickerVideo.videoId, ytPickerSourceUrl, ytPickerOnClear ?: {})
+          },
+          onDismiss = { closeYouTubePicker() },
+        )
+      }
+
+      if (showPartsDialog) {
+        app.video.player.presentation.components.AppAlertDialog(
+          onDismissRequest = { showPartsDialog = false },
+          title = { Text("Number of parts: $downloadPartsCount") },
+          text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text(
+                text = "Splits direct downloads into parallel HTTP Range connections for faster speed (1–32). Auto-falls back to 1 part when the server doesn't support ranges.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              androidx.compose.material3.Slider(
+                value = downloadPartsCount.toFloat(),
+                onValueChange = { value ->
+                  downloadPreferences.downloadPartsCount.set(value.toInt().coerceIn(1, 32))
+                },
+                valueRange = 1f..32f,
+                steps = 30,
               )
             }
           },
-          onAutoConnectChange = { conn, autoConnect ->
-            viewModel.updateConnection(conn.copy(autoConnect = autoConnect))
+          confirmButton = {
+            app.video.player.presentation.components.AppDialogTextButton(onClick = { showPartsDialog = false }) {
+              Text("Done")
+            }
           },
-          onOpenBookmark = { item ->
-            backstack.navigateTo(
-              NetworkBrowserScreen(
-                connectionId = item.connection.id,
-                connectionName = item.connection.name,
-                currentPath = item.bookmark.path,
-              ),
+        )
+      }
+
+      if (showWebSniffer) {
+        val target = webSnifferRefreshTarget
+        InAppWebSnifferDialog(
+          initialUrl = webSnifferInitialUrl,
+          refreshTargetTitle = target?.let { it.entity.title.ifBlank { it.entity.fileName } },
+          onDismiss = {
+            showWebSniffer = false
+            webSnifferRefreshTarget = null
+          },
+          onStreamUrl = { sniffed, allChoices ->
+            showWebSniffer = false
+            webSnifferRefreshTarget = null
+            val seenLabels = HashSet<String>()
+            val playerQualities =
+              allChoices
+                .filter { it.kind != SniffedTrackKind.AUDIO_ONLY }
+                .map { opt ->
+                  val resPart = if (opt.qualityScore > 0) "${opt.qualityScore}p" else opt.label.substringBefore(" · ").trim()
+                  val extPart =
+                    when {
+                      opt.url.contains(".m3u8", true) -> "HLS"
+                      opt.url.contains(".mpd", true) -> "DASH"
+                      opt.url.contains(".webm", true) -> "WEBM"
+                      else -> "MP4"
+                    }
+                  val audioPart = if (opt.kind == SniffedTrackKind.PROGRESSIVE || opt.pairedAudioUrl != null) " (V+A)" else ""
+                  var uniqueLabel = "$resPart · $extPart$audioPart"
+                  var suffix = 2
+                  while (!seenLabels.add(uniqueLabel)) {
+                    uniqueLabel = "$resPart · $extPart$audioPart #$suffix"
+                    suffix++
+                  }
+                  opt to app.video.player.data.youtube.YouTubeQualityOption(
+                    label = uniqueLabel,
+                    height = opt.qualityScore,
+                    videoUrl = opt.url,
+                    audioUrl = opt.pairedAudioUrl,
+                    isAudioOnly = false,
+                    isHls = opt.url.contains(".m3u8", true),
+                  )
+                }
+            val selectedLabel = playerQualities.firstOrNull { it.first.url == sniffed.url }?.second?.label
+            playStreamWithOptionalAudio(
+              videoUrl = sniffed.url,
+              audioUrl = sniffed.pairedAudioUrl,
+              title = sniffed.downloadTitle.ifBlank { sniffed.label },
+              headers = sniffed.headers.takeIf { it.isNotEmpty() },
+              launchSource = "web_sniffer",
+              qualities = playerQualities.map { it.second },
+              selectedQualityLabel = selectedLabel,
+              isAudioOnly = sniffed.kind == SniffedTrackKind.AUDIO_ONLY,
             )
           },
-          onManageBookmarks = { backstack.navigateTo(NetworkBookmarksScreen) },
+          onDownloadUrl = { sniffed ->
+            showWebSniffer = false
+            if (target != null) {
+              appDownloadManager.replaceUrlAndResume(
+                id = target.entity.id,
+                newUrl = sniffed.url,
+                newHeaders = sniffed.headers,
+                newSourceUrl = sniffed.pageUrl,
+              )
+              showToast("Fresh link captured — resuming!")
+              webSnifferRefreshTarget = null
+            } else if (!sniffed.pairedAudioUrl.isNullOrBlank()) {
+              val cleanTitle = sniffed.downloadTitle.ifBlank { sniffed.label }
+              appDownloadManager.enqueueMuxedVideoAndAudio(
+                videoUrl = sniffed.url,
+                audioUrl = sniffed.pairedAudioUrl,
+                directory = appDownloadManager.locations.linksDir(),
+                fileName = app.video.player.domain.download.SocialMediaLinkResolver.buildSafeFileName(cleanTitle, sniffed.url),
+                meta =
+                  app.video.player.domain.download.DownloadMetadata(
+                    source = app.video.player.domain.download.DownloadSources.LINK,
+                    title = cleanTitle,
+                    sourceUrl = sniffed.pageUrl,
+                  ),
+                headers = sniffed.headers,
+                alternateVideoUrls = sniffed.alternateVideoUrls,
+              )
+              showToast("Downloading video + audio — auto-mixing to MP4!")
+              coroutineScope.launch { subPagerState.animateScrollToPage(1) }
+            } else if (sniffed.isManifest) {
+              if (isPluginReady()) {
+                val cleanTitle = sniffed.downloadTitle.ifBlank { sniffed.label }
+                val pageIsReal =
+                  sniffed.pageUrl.startsWith("http", ignoreCase = true) &&
+                    !sniffed.pageUrl.substringBefore('?').substringBefore('#').lowercase().let { it.endsWith(".m3u8") || it.endsWith(".mpd") }
+                val targetUrl = if (pageIsReal) sniffed.pageUrl else sniffed.url
+                val fmtSel =
+                  if (sniffed.qualityScore > 0) {
+                    "bv*[height<=${sniffed.qualityScore}][ext=mp4]+ba[ext=m4a]/bv*[height<=${sniffed.qualityScore}]+ba/b[height<=${sniffed.qualityScore}]/bv*+ba/b"
+                  } else {
+                    "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b"
+                  }
+                appDownloadManager.enqueuePluginDownload(
+                  url = targetUrl,
+                  directory = appDownloadManager.locations.linksDir(),
+                  title = cleanTitle,
+                  pluginClient = pluginClient,
+                  sourceUrl = sniffed.pageUrl.ifBlank { targetUrl },
+                  formatSelector = fmtSel,
+                  headers = sniffed.headers,
+                  keepRowOnFailure = true,
+                  onFallback = { reason ->
+                    android.util.Log.e("NetworkStreaming", "Plugin manifest download failed: $reason")
+                    showToast("HLS/DASH download failed — tap Stream to play with audio")
+                  },
+                )
+                showToast("Downloading HLS/DASH via Media Plugin (yt-dlp + FFmpeg)...")
+                coroutineScope.launch { subPagerState.animateScrollToPage(1) }
+              } else {
+                showToast("HLS/DASH playlist — tap Stream to play with audio, or install Media Plugin")
+              }
+            } else {
+              val cleanTitle = sniffed.downloadTitle.ifBlank { sniffed.label }
+              appDownloadManager.enqueueVideo(
+                url = sniffed.url,
+                directory = appDownloadManager.locations.linksDir(),
+                fileName = app.video.player.domain.download.SocialMediaLinkResolver.buildSafeFileName(cleanTitle, sniffed.url),
+                meta =
+                  app.video.player.domain.download.DownloadMetadata(
+                    source = app.video.player.domain.download.DownloadSources.LINK,
+                    title = cleanTitle,
+                    sourceUrl = sniffed.pageUrl,
+                  ),
+                headers = sniffed.headers,
+              )
+              showToast("Download started!")
+              coroutineScope.launch { subPagerState.animateScrollToPage(1) }
+            }
+          },
         )
       }
 
@@ -463,7 +1485,7 @@ object NetworkStreamingScreen : Screen {
         onConfigure = {
           showYtdlpInstallPrompt = false
           pendingYtdlpUrl = null
-          backstack.navigateTo(PreferencesScreen)
+          backstack.navigateTo(app.video.player.ui.preferences.DownloaderPreferencesScreen)
         },
         onDismiss = {
           showYtdlpInstallPrompt = false
@@ -521,7 +1543,11 @@ private fun LocalNetworkContent(
   connectionStatuses: Map<Long, ConnectionStatus>,
   recentLinks: List<NetworkStreamEntryEntity>,
   isPreparingLink: Boolean,
-  onPlayLink: (String) -> Unit,
+  isDownloadingLink: Boolean,
+  downloadPartsCount: Int,
+  onOpenPartsDialog: () -> Unit,
+  onPlayLink: (String, () -> Unit) -> Unit,
+  onDownloadLink: (String, () -> Unit) -> Unit,
   onPlayRecent: (NetworkStreamEntryEntity) -> Unit,
   onRenameRecent: (NetworkStreamEntryEntity) -> Unit,
   onDeleteRecent: (String) -> Unit,
@@ -547,7 +1573,11 @@ private fun LocalNetworkContent(
       StreamLinkSection(
         recentLinks = recentLinks,
         isPreparing = isPreparingLink,
+        isDownloading = isDownloadingLink,
+        downloadPartsCount = downloadPartsCount,
+        onOpenPartsDialog = onOpenPartsDialog,
         onPlayLink = onPlayLink,
+        onDownloadLink = onDownloadLink,
         onPlayRecent = onPlayRecent,
         onRenameRecent = onRenameRecent,
         onDeleteRecent = onDeleteRecent,
@@ -635,7 +1665,11 @@ private fun EmptyStateCard(
 private fun StreamLinkSection(
   recentLinks: List<NetworkStreamEntryEntity>,
   isPreparing: Boolean,
-  onPlayLink: (String) -> Unit,
+  isDownloading: Boolean,
+  downloadPartsCount: Int,
+  onOpenPartsDialog: () -> Unit,
+  onPlayLink: (String, () -> Unit) -> Unit,
+  onDownloadLink: (String, () -> Unit) -> Unit,
   onPlayRecent: (NetworkStreamEntryEntity) -> Unit,
   onRenameRecent: (NetworkStreamEntryEntity) -> Unit,
   onDeleteRecent: (String) -> Unit,
@@ -645,6 +1679,7 @@ private fun StreamLinkSection(
   val isHintDismissed by browserPreferences.networkStreamHintDismissed.collectAsState()
   val keyboardController = LocalSoftwareKeyboardController.current
   val playStreamContentDescription = stringResource(R.string.ui_play_stream)
+  val isBusy = isPreparing || isDownloading
   var linkUrl by rememberSaveable { mutableStateOf("") }
 
   fun pasteFromClipboard() {
@@ -670,10 +1705,18 @@ private fun StreamLinkSection(
     if (sanitizedUrl.isBlank()) return
 
     keyboardController?.hide()
-    onPlayLink(sanitizedUrl)
-    linkUrl = ""
+    onPlayLink(sanitizedUrl) { linkUrl = "" }
   }
 
+  fun downloadCurrentLink() {
+    val sanitizedUrl = SharedUrlExtractor.normalizeInput(linkUrl)
+    if (sanitizedUrl.isBlank()) return
+
+    keyboardController?.hide()
+    onDownloadLink(sanitizedUrl) { linkUrl = "" }
+  }
+
+  val linkCardPalette = app.video.player.ui.liquidglass.rememberUnifiedMediaCardPalette()
   Column(
     modifier =
       Modifier
@@ -681,50 +1724,45 @@ private fun StreamLinkSection(
         .padding(horizontal = 16.dp, vertical = 6.dp),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    // 1. Stream URL Input Box
+    // 1. Stream / Download URL Input Box
     Card(
       modifier = Modifier.fillMaxWidth(),
-      colors =
-        CardDefaults.cardColors(
-          containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
+      colors = CardDefaults.cardColors(containerColor = linkCardPalette.containerColor),
+      border = linkCardPalette.border,
       shape = RoundedCornerShape(16.dp),
     ) {
-      Row(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .padding(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         OutlinedTextField(
           value = linkUrl,
           onValueChange = { linkUrl = it },
-          enabled = !isPreparing,
-          modifier = Modifier.weight(1f),
+          enabled = !isBusy,
+          modifier = Modifier.fillMaxWidth(),
           placeholder = {
             Text(
-              text = stringResource(R.string.ui_enter_stream_url),
-              color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+              text = "Paste YouTube, Instagram, FB, Pinterest or video URL",
+              color = linkCardPalette.subtitleColor.copy(alpha = 0.72f),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           },
           leadingIcon = {
             Icon(
               imageVector = Icons.RoundedFilled.Link,
               contentDescription = null,
-              tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+              tint = linkCardPalette.subtitleColor,
               modifier = Modifier.size(20.dp),
             )
           },
           trailingIcon = {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
               AppTooltipIconButton(
                 tooltipTitle = stringResource(R.string.ui_paste_stream_url),
-                tooltipDescription = "Paste stream or magnet URL from clipboard",
+                tooltipDescription = "Paste stream or social video URL from clipboard",
                 onClick = { pasteFromClipboard() },
-                enabled = !isPreparing,
+                enabled = !isBusy,
               ) {
                 Icon(
                   imageVector = Icons.RoundedFilled.ContentPaste,
@@ -737,7 +1775,7 @@ private fun StreamLinkSection(
                   tooltipTitle = stringResource(R.string.ui_clear_stream_url),
                   tooltipDescription = "Clear stream URL field",
                   onClick = { linkUrl = "" },
-                  enabled = !isPreparing,
+                  enabled = !isBusy,
                 ) {
                   Icon(
                     imageVector = Icons.RoundedFilled.Close,
@@ -752,42 +1790,83 @@ private fun StreamLinkSection(
           shape = RoundedCornerShape(14.dp),
           colors =
             OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-              unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
-              focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-              unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+              focusedTextColor = linkCardPalette.titleColor,
+              unfocusedTextColor = linkCardPalette.titleColor,
+              focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+              unfocusedBorderColor = linkCardPalette.subtitleColor.copy(alpha = 0.25f),
+              focusedContainerColor = Color.Transparent,
+              unfocusedContainerColor = Color.Transparent,
             ),
           keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-          keyboardActions =
-            KeyboardActions(
-              onGo = { playCurrentLink() },
-            ),
+          keyboardActions = KeyboardActions(onGo = { playCurrentLink() }),
         )
-        Spacer(modifier = Modifier.size(6.dp))
-        Button(
-          onClick = { playCurrentLink() },
-          enabled = linkUrl.isNotBlank() && !isPreparing,
-          contentPadding = PaddingValues(12.dp),
-          shape = RoundedCornerShape(14.dp),
-          colors =
-            ButtonDefaults.buttonColors(
-              containerColor = MaterialTheme.colorScheme.primary,
-            ),
-          modifier =
-            Modifier.semantics {
-              contentDescription = playStreamContentDescription
-            },
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          if (isPreparing) {
-            CircularProgressIndicator(
-              modifier = Modifier.size(20.dp),
-              strokeWidth = 2.dp,
-            )
-          } else {
-            Icon(
-              imageVector = Icons.RoundedFilled.PlayArrow,
-              contentDescription = null,
-              modifier = Modifier.size(20.dp),
+          Button(
+            onClick = { playCurrentLink() },
+            enabled = linkUrl.isNotBlank() && !isBusy,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+              ),
+            modifier = Modifier.weight(1f).semantics { contentDescription = playStreamContentDescription },
+          ) {
+            if (isPreparing) {
+              CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+            } else {
+              Icon(imageVector = Icons.RoundedFilled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+            Spacer(modifier = Modifier.size(6.dp))
+            Text(text = "Stream", fontWeight = FontWeight.Bold, maxLines = 1)
+          }
+          androidx.compose.material3.FilledTonalButton(
+            onClick = { downloadCurrentLink() },
+            enabled = linkUrl.isNotBlank() && !isBusy,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors =
+              ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+              ),
+            modifier = Modifier.weight(1f),
+          ) {
+            if (isDownloading) {
+              CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            } else {
+              Icon(imageVector = Icons.RoundedFilled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+            Spacer(modifier = Modifier.size(6.dp))
+            Text(text = "Download", fontWeight = FontWeight.Bold, maxLines = 1)
+          }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "Parallel download segments",
+            style = MaterialTheme.typography.labelSmall,
+            color = linkCardPalette.subtitleColor,
+          )
+          Surface(
+            onClick = onOpenPartsDialog,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+          ) {
+            Text(
+              text = "Parts: $downloadPartsCount",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             )
           }
         }
@@ -800,21 +1879,31 @@ private fun StreamLinkSection(
       enter = fadeIn() + expandVertically(),
       exit = fadeOut() + shrinkVertically(),
     ) {
+      val streamStyle = rememberSurfaceInterfaceStyle()
+      val streamIsDark = rememberSurfaceIsDark()
+      val streamBorderScale = rememberSurfaceBorderScale()
+      val hintBg = streamStyle.styledSolidBackground(streamIsDark, MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
+      val hintBorder = streamStyle.styledBorderStroke(streamIsDark, streamBorderScale)
+        ?: if (streamStyle == app.video.player.preferences.SurfaceInterfaceStyle.MaterialExpressive) {
+          null
+        } else {
+          BorderStroke(
+            1.dp,
+            Brush.linearGradient(
+              colors = listOf(
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f),
+                Color.Transparent,
+              ),
+            ),
+          )
+        }
       Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+        color = hintBg,
         tonalElevation = 2.dp,
-        border = BorderStroke(
-          1.dp,
-          Brush.linearGradient(
-            colors = listOf(
-              MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
-              MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f),
-              Color.Transparent,
-            ),
-          ),
-        ),
+        border = hintBorder,
       ) {
         Column(
           modifier = Modifier

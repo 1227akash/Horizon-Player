@@ -11,7 +11,7 @@ Suggested plain-text reference:
 ```text
 Horizon Player — Modern Android Video & Music Player powered by libmpv.
 https://github.com/1227akash/Horizon-Player
-Version: 1.5.9
+Version: 1.6.0
 Maintained by: Akash Tiwari (1227akash)
 Upstream original: https://github.com/Krishna1998/mpvHz-Player
 ```

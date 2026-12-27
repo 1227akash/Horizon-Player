@@ -30,6 +30,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -132,7 +133,12 @@ import app.video.player.preferences.BottomNavigationBarStyle
 import app.video.player.preferences.BrowserPreferences
 import app.video.player.preferences.MediaLibraryType
 import app.video.player.preferences.PlayerPreferences
+import app.video.player.preferences.SurfaceInterfaceStyle
 import app.video.player.preferences.preference.collectAsState
+import app.video.player.ui.liquidglass.rememberSurfaceBorderScale
+import app.video.player.ui.liquidglass.rememberSurfaceInterfaceStyle
+import app.video.player.ui.liquidglass.styledBorderStroke
+import app.video.player.ui.liquidglass.styledSolidBackground
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -274,6 +280,10 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
     val showNetworkTab by appearancePreferences.showNetworkTab.collectAsState()
     val showYouTubeTab by appearancePreferences.showYouTubeTab.collectAsState()
     val liquidGlassEnabled by appearancePreferences.liquidGlassEnabled.collectAsState()
+    val mainSurfaceStyle = rememberSurfaceInterfaceStyle()
+    val captureLayerBackdrop =
+      (liquidGlassEnabled && mainSurfaceStyle.usesLiquidGlass) ||
+        mainSurfaceStyle == SurfaceInterfaceStyle.FrostedSatin
     val progressiveNavigationBlur by appearancePreferences.progressiveNavigationBlur.collectAsState()
     val appBackgroundBackdrop = LocalAppBackgroundBackdrop.current
     val backdropBackgroundColor = MaterialTheme.colorScheme.background
@@ -298,6 +308,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
     val bottomNavigationOrder by appearancePreferences.bottomNavigationOrder.collectAsState()
     val enabledBottomNavTabs by appearancePreferences.enabledBottomNavTabs.collectAsState()
     val bottomNavBarStyle by appearancePreferences.bottomNavigationBarStyle.collectAsState()
+    val swipeBetweenMainTabs by appearancePreferences.swipeBetweenMainTabs.collectAsState()
     val visibleTabs =
       remember(showProfileTab, showNetworkTab, showYouTubeTab, bottomNavigationOrder, enabledBottomNavTabs) {
         mainNavigationTabs(
@@ -512,9 +523,17 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
       val targetName = NavigationBarState.tabSwitchRequestTarget
       if (reqId != 0L && !targetName.isNullOrBlank()) {
         NavigationBarState.clearTabSwitchRequest()
-        val targetTab = MainTab.entries.firstOrNull { it.name == targetName }
-        if (targetTab != null && targetTab in visibleTabs) {
-          performTabSelection(targetTab)
+        val requestedTab = MainTab.entries.firstOrNull { it.name == targetName }
+        val resolvedTab =
+          when {
+            requestedTab == null -> null
+            requestedTab in visibleTabs -> requestedTab
+            requestedTab == MainTab.VIDEOS && MainTab.MOVIES in visibleTabs -> MainTab.MOVIES
+            requestedTab == MainTab.MOVIES && MainTab.VIDEOS in visibleTabs -> MainTab.VIDEOS
+            else -> null
+          }
+        if (resolvedTab != null) {
+          performTabSelection(resolvedTab)
         }
       }
     }
@@ -634,7 +653,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                 .padding(tvContentPadding)
                 .then(
                     when {
-                      liquidGlassEnabled -> Modifier.layerBackdrop(liquidLayerBackdrop)
+                      captureLayerBackdrop -> Modifier.layerBackdrop(liquidLayerBackdrop)
                       else -> Modifier.hazeSource(navigationBackdrop)
                     },
                   ),
@@ -664,13 +683,13 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                   .nestedScroll(NavigationBarState.navScrollConnection)
                   .then(
                     when {
-                      liquidGlassEnabled -> Modifier.layerBackdrop(liquidLayerBackdrop)
+                      captureLayerBackdrop -> Modifier.layerBackdrop(liquidLayerBackdrop)
                       else -> Modifier.hazeSource(navigationBackdrop)
                     },
                   ),
               key = { page -> visibleTabs.getOrNull(page)?.name ?: "removed-tab-$page" },
               beyondViewportPageCount = if (adjacentTabsWarm) 1 else 0,
-              userScrollEnabled = false,
+              userScrollEnabled = swipeBetweenMainTabs && !isTelevision,
               activePageFocusRequester = tvContentFocusRequester.takeIf { isTelevision },
             ) { page ->
               val tab = visibleTabs.getOrNull(page) ?: return@NavigationPager
@@ -708,7 +727,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
         val isTopMainScreen = backStack.lastOrNull() == MainScreen
         ProvideLiquidGlassBackdrop(
           backdrop = liquidLayerBackdrop,
-          enabled = liquidGlassEnabled,
+          enabled = captureLayerBackdrop,
         ) {
           AnimatedVisibility(
             visible = showBottomNavigation && isTopMainScreen && !isYouTubeFocusMode,
@@ -1086,12 +1105,21 @@ internal fun ExpressivePillNavigationBar(
 
   val trackHeight = 48.dp + labelHeight * effectiveLabelFraction
   val wallpaperActive = LocalAppWallpaperActive.current
+  val interfaceStyle = rememberSurfaceInterfaceStyle()
+  val borderScale = rememberSurfaceBorderScale()
+  val isSatin = interfaceStyle == SurfaceInterfaceStyle.FrostedSatin
+  val usesBlur = interfaceStyle.usesBlurBackdrop
   val isAmoledBlack = MaterialTheme.colorScheme.background == Color.Black
   val canRealFullDockedBlur =
-    (liquidGlassEnabled && kyantBackdrop != null) ||
-      (!liquidGlassEnabled && hazeBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+    usesBlur && ((liquidGlassEnabled && kyantBackdrop != null) ||
+      (!liquidGlassEnabled && hazeBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S))
   // Mirror BrowserTopBar.fullDockedTopBarSurface frosted translucency and blur so bottom and top bars match.
   val fullDockedSurface = when {
+    !usesBlur -> interfaceStyle.styledSolidBackground(isDarkTheme, MaterialTheme.colorScheme.surfaceContainer, wallpaperActive)
+    isSatin ->
+      MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+        alpha = if (wallpaperActive) 0.50f else if (isDarkTheme) 0.68f else 0.80f,
+      )
     wallpaperActive -> Color.Black.copy(alpha = if (canRealFullDockedBlur) 0.24f else 0.42f)
     isAmoledBlack -> Color(0xFF14171E).copy(alpha = if (canRealFullDockedBlur) 0.52f else 0.84f)
     isDarkTheme -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealFullDockedBlur) 0.56f else 0.86f)
@@ -1099,20 +1127,43 @@ internal fun ExpressivePillNavigationBar(
   }
   val fullDockedBlurBg = when {
     wallpaperActive -> Color.Transparent
-    isDarkTheme -> Color(0xFF0D0F14).copy(alpha = 0.68f)
-    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f)
+    isDarkTheme -> Color(0xFF0D0F14).copy(alpha = if (isSatin) 0.80f else 0.68f)
+    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (isSatin) 0.86f else 0.78f)
   }
   val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
-  val fullDockedBlurStyle = remember(fullDockedBlurBg, isTablet) {
+  val fullDockedBlurStyle = remember(fullDockedBlurBg, isTablet, isSatin) {
     HazeBlurStyle {
-      blurRadius(if (isTablet) 16.dp else 28.dp)
+      blurRadius(if (isSatin) 26.dp else if (isTablet) 16.dp else 28.dp)
       backgroundColor(fullDockedBlurBg)
       colorEffects(listOf(HazeColorEffect.tint(Color.Transparent)))
       noiseFactor(0f)
     }
   }
+  val styledSolidBorder = interfaceStyle.styledBorderStroke(isDarkTheme, borderScale)
   val barBackdrop: @Composable (Modifier) -> Unit = { backdropModifier ->
-    if (liquidGlassEnabled && kyantBackdrop != null) {
+    if (!usesBlur) {
+      val styledBg = if (isFullDocked) fullDockedSurface else interfaceStyle.styledSolidBackground(isDarkTheme, surfaceColor, wallpaperActive)
+      Box(
+        modifier = backdropModifier
+          .clip(navigationShape)
+          .background(styledBg, navigationShape)
+          .then(if (styledSolidBorder != null) Modifier.border(styledSolidBorder, navigationShape) else Modifier)
+          .drawWithContent {
+            drawContent()
+            if (isFullDocked) {
+              drawNavigationDockedHeaderTopAccent(
+                motion.frame,
+                visibleTabs.size,
+                activeTabGlowColor,
+                isDarkTheme,
+                drawAccentBar = isTabGlowStyle,
+              )
+            } else {
+              drawNavigationJellyGlow(motion.frame, accentColor.copy(alpha = glowStrength))
+            }
+          },
+      )
+    } else if (((liquidGlassEnabled && interfaceStyle.usesLiquidGlass) || isSatin) && kyantBackdrop != null) {
       Box(
         modifier =
           backdropModifier
@@ -1121,31 +1172,37 @@ internal fun ExpressivePillNavigationBar(
               shape = { navigationShape },
               effects = {
                 liquidGlassEffects(
-                  glassSettings, 8.dp.toPx(), 24.dp.toPx(), 24.dp.toPx(),
-                  vibrant = true,
-                  refractionEnabled = !reducedMotion,
+                  glassSettings,
+                  if (isSatin) 24.dp.toPx() else 8.dp.toPx(),
+                  24.dp.toPx(),
+                  24.dp.toPx(),
+                  vibrant = !isSatin,
+                  refractionEnabled = !reducedMotion && !isSatin,
                 )
               },
               highlight = {
                 glassSettings.highlight(
-                  Highlight.Ambient.copy(alpha = if (isFullDocked) 0f else 0.58f * glowStrength * (1f - dockProgress)),
+                  Highlight.Ambient.copy(alpha = if (isFullDocked) 0f else if (isSatin) 0.14f else 0.58f * glowStrength * (1f - dockProgress)),
                 )
               },
               shadow = {
                 Shadow(
-                  radius = if (isFullDocked) 0.dp else 8.dp,
-                  color = Color.Black.copy(alpha = if (isFullDocked) 0f else 0.14f * glowStrength * (1f - dockProgress)),
+                  radius = if (isFullDocked) 0.dp else if (isSatin) 4.dp else 8.dp,
+                  color = Color.Black.copy(alpha = if (isFullDocked) 0f else (if (isSatin) 0.08f else 0.14f) * glowStrength * (1f - dockProgress)),
                 )
               },
               onDrawSurface = {
                 drawShapeTint(
                   navigationShape,
-                  glassSettings.surfaceColor((if (isFullDocked) fullDockedSurface else surfaceColor.copy(alpha = 0.34f))),
+                  glassSettings.surfaceColor((if (isFullDocked) fullDockedSurface else if (isSatin) fullDockedSurface else surfaceColor.copy(alpha = 0.34f))),
                 )
               },
             ).then(
-              if (isFullDocked) Modifier
-              else Modifier.navigationGlassRim(glowStrength * glassSettings.highlightStrength.coerceAtMost(1f), navigationShape, dockProgress),
+              when {
+                isFullDocked -> Modifier
+                isSatin -> if (borderScale > 0f) Modifier.border(0.75.dp, (if (isDarkTheme) Color.White else Color.Black).copy(alpha = 0.14f * borderScale), navigationShape) else Modifier
+                else -> Modifier.navigationGlassRim(glowStrength * glassSettings.highlightStrength.coerceAtMost(1f), navigationShape, dockProgress)
+              },
             )
             .drawWithContent {
               drawContent()
@@ -1194,7 +1251,7 @@ internal fun ExpressivePillNavigationBar(
             drawNavigationJellyGlow(motion.frame, accentColor.copy(alpha = glowStrength))
           },
       ) {
-        NavigationGlassSurface(hazeBackdrop, surfaceColor, glowStrength, Modifier.matchParentSize(), navigationShape, dockProgress)
+        NavigationGlassSurface(hazeBackdrop, surfaceColor, if (isSatin) 0f else glowStrength, Modifier.matchParentSize(), navigationShape, dockProgress)
       }
     }
   }

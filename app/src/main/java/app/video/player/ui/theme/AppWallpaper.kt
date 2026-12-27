@@ -13,8 +13,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Log
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +42,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.video.player.preferences.AppearancePreferences
 import app.video.player.preferences.preference.collectAsState
+import app.video.player.ui.liquidglass.LocalSurfaceBorderScale
+import app.video.player.ui.liquidglass.LocalSurfaceInterfaceStyle
+import app.video.player.ui.liquidglass.LocalSurfaceIsDark
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -87,7 +94,23 @@ fun AppWallpaperHost(content: @Composable () -> Unit) {
   val context = LocalContext.current
   val preferences = koinInject<AppearancePreferences>()
   val liquidGlassEnabled by preferences.liquidGlassEnabled.collectAsState()
-  val backgroundBackdrop = if (liquidGlassEnabled) rememberLayerBackdrop() else null
+  val surfaceInterfaceStyle by preferences.surfaceInterfaceStyle.collectAsState()
+  val surfaceBorderStyle by preferences.surfaceBorderStyle.collectAsState()
+  val darkMode by preferences.darkMode.collectAsState()
+  val systemDark = isSystemInDarkTheme()
+  val surfaceIsDark = when (darkMode) {
+    DarkMode.System -> systemDark
+    DarkMode.Dark -> true
+    DarkMode.Light -> false
+  }
+  val lowEnd = rememberLowEndDevice()
+  val reduceMotion = AppMotion.shouldReduceMotion()
+  val backgroundBackdrop =
+    if ((liquidGlassEnabled && surfaceInterfaceStyle.usesLiquidGlass) || surfaceInterfaceStyle == app.video.player.preferences.SurfaceInterfaceStyle.FrostedSatin) {
+      rememberLayerBackdrop()
+    } else {
+      null
+    }
 
   val wallpaperUri by preferences.customWallpaperUri.collectAsState()
   val wallpaperScaleMode by preferences.customWallpaperScaleMode.collectAsState()
@@ -106,18 +129,14 @@ fun AppWallpaperHost(content: @Composable () -> Unit) {
 
   var customBitmap by remember(wallpaperUri) { mutableStateOf<Bitmap?>(null) }
 
-  LaunchedEffect(wallpaperUri) {
+  LaunchedEffect(wallpaperUri, lowEnd) {
     if (isCustomImage) {
+      val maxDim = if (lowEnd) 1600 else 2560
       customBitmap = withContext(Dispatchers.IO) {
         runCatching {
-          val uri = Uri.parse(wallpaperUri)
-          if (uri.scheme == "file") {
-            BitmapFactory.decodeFile(uri.path)
-          } else {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-              BitmapFactory.decodeStream(stream)
-            }
-          }
+          decodeSampledWallpaper(context, wallpaperUri, maxDimensionPx = maxDim)
+        }.onFailure { err ->
+          Log.e("AppWallpaper", "Failed to decode wallpaper: $wallpaperUri", err)
         }.getOrNull()
       }
     } else {
@@ -145,26 +164,36 @@ fun AppWallpaperHost(content: @Composable () -> Unit) {
               .then(blurModifier)
               .background(Brush.linearGradient(activePreset.gradientColors)),
           )
-        } else if (customBitmap != null) {
-          // If the user selected Fit mode, render a blurred ambient fill behind it to avoid harsh black bars
-          if (wallpaperScaleMode == WallpaperScaleMode.Fit) {
-            Image(
-              bitmap = customBitmap!!.asImageBitmap(),
-              contentDescription = null,
-              contentScale = ContentScale.Crop,
-              modifier = Modifier
-                .fillMaxSize()
-                .blur(32.dp),
-            )
+        } else {
+          Crossfade(
+            targetState = customBitmap,
+            animationSpec = tween(durationMillis = if (reduceMotion || lowEnd) 0 else 320),
+            label = "wallpaperCrossfade",
+          ) { bmp ->
+            if (bmp != null) {
+              Box(modifier = Modifier.fillMaxSize()) {
+                // If the user selected Fit mode, render a blurred ambient fill behind it to avoid harsh black bars
+                if (wallpaperScaleMode == WallpaperScaleMode.Fit) {
+                  Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                      .fillMaxSize()
+                      .blur(if (lowEnd) 16.dp else 32.dp),
+                  )
+                }
+                Image(
+                  bitmap = bmp.asImageBitmap(),
+                  contentDescription = null,
+                  contentScale = contentScale,
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .then(blurModifier),
+                )
+              }
+            }
           }
-          Image(
-            bitmap = customBitmap!!.asImageBitmap(),
-            contentDescription = null,
-            contentScale = contentScale,
-            modifier = Modifier
-              .fillMaxSize()
-              .then(blurModifier),
-          )
         }
 
         // 2. Darkening Scrim Overlay (respects transparency / alpha setting)
@@ -198,6 +227,9 @@ fun AppWallpaperHost(content: @Composable () -> Unit) {
       LocalAppWallpaperActive provides isWallpaperActive,
       LocalAppBackgroundBackdrop provides backgroundBackdrop,
       LocalLightTextOnWallpaper provides isWallpaperActive,
+      LocalSurfaceInterfaceStyle provides surfaceInterfaceStyle,
+      LocalSurfaceBorderScale provides surfaceBorderStyle.alphaScale,
+      LocalSurfaceIsDark provides surfaceIsDark,
       androidx.compose.material3.LocalContentColor provides (if (isWallpaperActive) Color.White else baseColorScheme.onSurface),
     ) {
       MaterialTheme(colorScheme = wallpaperColorScheme) {
@@ -213,6 +245,44 @@ fun AppWallpaperHost(content: @Composable () -> Unit) {
 fun wallpaperAwareBackgroundColor(): Color {
   val isWallpaperActive = LocalAppWallpaperActive.current
   return if (isWallpaperActive) Color.Transparent else MaterialTheme.colorScheme.background
+}
+
+private fun decodeSampledWallpaper(
+  context: Context,
+  wallpaperUri: String,
+  maxDimensionPx: Int,
+): Bitmap? {
+  val uri = Uri.parse(wallpaperUri)
+  val isFile = uri.scheme == "file" || uri.scheme.isNullOrBlank()
+  val filePath = uri.path ?: wallpaperUri
+
+  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+  if (isFile) {
+    BitmapFactory.decodeFile(filePath, bounds)
+  } else {
+    context.contentResolver.openInputStream(uri)?.use { stream ->
+      BitmapFactory.decodeStream(stream, null, bounds)
+    }
+  }
+  if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+  var sampleSize = 1
+  val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+  while (maxSide / sampleSize > maxDimensionPx) {
+    sampleSize *= 2
+  }
+  val decodeOptions = BitmapFactory.Options().apply {
+    inSampleSize = sampleSize
+    // Opaque full-screen wallpaper never needs alpha; RGB_565 cuts GPU/RAM footprint in half.
+    inPreferredConfig = Bitmap.Config.RGB_565
+  }
+  return if (isFile) {
+    BitmapFactory.decodeFile(filePath, decodeOptions)
+  } else {
+    context.contentResolver.openInputStream(uri)?.use { stream ->
+      BitmapFactory.decodeStream(stream, null, decodeOptions)
+    }
+  }
 }
 
 suspend fun saveWallpaperCopy(

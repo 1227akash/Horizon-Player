@@ -53,8 +53,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -142,6 +147,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.video.player.preferences.preference.collectAsState
+import org.koin.compose.koinInject
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.video.player.R
@@ -185,6 +192,8 @@ fun YouTubeTabScreen(
   modifier: Modifier = Modifier,
   onExitYouTube: (() -> Unit)? = null,
 ) {
+  val gesturePreferences = koinInject<app.video.player.preferences.GesturePreferences>()
+  val nestedTabSwipesEnabled by gesturePreferences.nestedTabSwipesEnabled.collectAsState()
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val config by viewModel.config.collectAsStateWithLifecycle()
   val watchHistory by viewModel.history.collectAsStateWithLifecycle()
@@ -620,18 +629,13 @@ fun YouTubeTabScreen(
                 }
               },
               onSettingsClick = viewModel::openSettingsSheet,
+              subCategoryVisible = isTopBarVisible || isSearching || uiState.activeSearchLabel.isNotBlank(),
               subCategoryContent = {
-                val chipColors =
-                  FilterChipDefaults.filterChipColors(
-                    containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                  )
                 LazyRow(
                   state = chipRowState,
                   modifier = Modifier.padding(vertical = 2.dp),
-                  contentPadding = PaddingValues(horizontal = 8.dp),
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  contentPadding = PaddingValues(horizontal = 3.dp),
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   items(
@@ -641,22 +645,6 @@ fun YouTubeTabScreen(
                   ) { idx ->
                     val category = categories[idx]
                     val selected = uiState.activeSearchLabel.isBlank() && uiState.selectedCategory == category
-                    val label =
-                      when (category) {
-                        YouTubeFeedCategory.SUBSCRIPTIONS ->
-                          if (subscriptions.isNotEmpty()) "${category.title} (${subscriptions.size})" else category.title
-                        YouTubeFeedCategory.MUSIC -> category.title
-                        YouTubeFeedCategory.PLAYLIST ->
-                          if (playlists.isNotEmpty()) "${category.title} (${playlists.size})" else category.title
-                        YouTubeFeedCategory.SAVED ->
-                          if (savedVideos.isNotEmpty()) "${category.title} (${savedVideos.size})" else category.title
-                        YouTubeFeedCategory.DISLIKED ->
-                          if (dislikedMusic.isNotEmpty()) "${category.title} (${dislikedMusic.size})" else category.title
-                        YouTubeFeedCategory.HISTORY ->
-                          if (watchHistory.isNotEmpty()) "${category.title} (${watchHistory.size})" else category.title
-                        YouTubeFeedCategory.DOWNLOAD ->
-                          if (downloadedVideos.isNotEmpty()) "${category.title} (${downloadedVideos.size})" else category.title
-                      }
                     val icon =
                       when (category) {
                         YouTubeFeedCategory.SUBSCRIPTIONS -> Icons.RoundedFilled.Subscriptions
@@ -667,22 +655,14 @@ fun YouTubeTabScreen(
                         YouTubeFeedCategory.HISTORY -> Icons.RoundedFilled.History
                         YouTubeFeedCategory.DOWNLOAD -> Icons.RoundedFilled.Download
                       }
-                    FilterChip(
+                    app.video.player.ui.browser.components.SubCategoryTabChip(
+                      label = category.title,
+                      icon = icon,
                       selected = selected,
                       onClick = {
                         isSearching = false
                         viewModel.selectCategory(category)
                       },
-                      label = { Text(label) },
-                      leadingIcon = {
-                        Icon(
-                          imageVector = icon,
-                          contentDescription = null,
-                          modifier = Modifier.size(16.dp),
-                        )
-                      },
-                      shape = CircleShape,
-                      colors = chipColors,
                     )
                   }
                 }
@@ -915,7 +895,7 @@ fun YouTubeTabScreen(
                         key = { "ch_pl_${it.playlistId}" },
                         contentType = { "yt_channel_pl_grid" },
                       ) { playlist ->
-                        MeeTubePlaylistGridCard(
+                        YouTubePlaylistGridCard(
                           playlist = playlist,
                           onClick = { viewModel.openChannelPlaylist(playlist) },
                           onPlayClick = { viewModel.playPlaylist(playlist, 0) },
@@ -998,7 +978,7 @@ fun YouTubeTabScreen(
                         contentType = { if (activeViewMode == YouTubeViewMode.CARD) "yt_channel_pl_card" else "yt_channel_pl_row" },
                       ) { playlist ->
                         if (activeViewMode == YouTubeViewMode.CARD) {
-                          MeeTubePlaylistGridCard(
+                          YouTubePlaylistGridCard(
                             playlist = playlist,
                             compact = false,
                             onClick = { viewModel.openChannelPlaylist(playlist) },
@@ -1051,6 +1031,7 @@ fun YouTubeTabScreen(
                   banner = uiState.statusBanner,
                   isSubscriptionsTab = true,
                   subscriptions = subscriptions,
+                  channelAvatars = uiState.channelAvatars,
                   selectedSubscriptionChannelId = uiState.selectedSubscriptionChannelId,
                   channelContentMode = uiState.channelContentMode,
                   activeSearchLabel = uiState.activeSearchLabel,
@@ -1058,6 +1039,7 @@ fun YouTubeTabScreen(
                   config = config,
                   onDismissBanner = viewModel::dismissStatusBanner,
                   onSelectChannel = viewModel::selectSubscriptionChannelFilter,
+                  onRemoveChannel = viewModel::removeSubscription,
                   onSelectChannelContentMode = viewModel::setChannelContentMode,
                   onOpenSettings = viewModel::openSettingsSheet,
                 )
@@ -1299,6 +1281,7 @@ fun YouTubeTabScreen(
                   banner = uiState.statusBanner,
                   isSubscriptionsTab = true,
                   subscriptions = subscriptions,
+                  channelAvatars = uiState.channelAvatars,
                   selectedSubscriptionChannelId = uiState.selectedSubscriptionChannelId,
                   channelContentMode = uiState.channelContentMode,
                   activeSearchLabel = uiState.activeSearchLabel,
@@ -1306,6 +1289,7 @@ fun YouTubeTabScreen(
                   config = config,
                   onDismissBanner = viewModel::dismissStatusBanner,
                   onSelectChannel = viewModel::selectSubscriptionChannelFilter,
+                  onRemoveChannel = viewModel::removeSubscription,
                   onSelectChannelContentMode = viewModel::setChannelContentMode,
                   onOpenSettings = viewModel::openSettingsSheet,
                 )
@@ -1345,6 +1329,7 @@ fun YouTubeTabScreen(
                 banner = uiState.statusBanner,
                 isSubscriptionsTab = isSubscriptionsTab,
                 subscriptions = subscriptions,
+                channelAvatars = uiState.channelAvatars,
                 selectedSubscriptionChannelId = uiState.selectedSubscriptionChannelId,
                 channelContentMode = uiState.channelContentMode,
                 activeSearchLabel = uiState.activeSearchLabel,
@@ -1352,6 +1337,7 @@ fun YouTubeTabScreen(
                 config = config,
                 onDismissBanner = viewModel::dismissStatusBanner,
                 onSelectChannel = viewModel::selectSubscriptionChannelFilter,
+                onRemoveChannel = viewModel::removeSubscription,
                 onSelectChannelContentMode = viewModel::setChannelContentMode,
                 onOpenSettings = viewModel::openSettingsSheet,
               )
@@ -1388,7 +1374,7 @@ fun YouTubeTabScreen(
                       onSwipeRightPlayNext = { viewModel.enqueueVideoNext(video) },
                       onSwipeLeftAddToQueue = { viewModel.appendVideoToQueue(video) },
                     ) {
-                      MeeTubeVideoCard(
+                      YouTubeVideoCard(
                         video = video,
                         isSaved = isSaved,
                         compact = true,
@@ -1436,7 +1422,7 @@ fun YouTubeTabScreen(
                       onSwipeRightPlayNext = { viewModel.enqueueVideoNext(video) },
                       onSwipeLeftAddToQueue = { viewModel.appendVideoToQueue(video) },
                     ) {
-                      MeeTubeVideoListRow(
+                      YouTubeVideoListRow(
                         video = video,
                         isSaved = isSaved,
                         channelAvatarUrl = uiState.channelAvatars[video.channelId],
@@ -1465,12 +1451,12 @@ fun YouTubeTabScreen(
                   modifier = Modifier.fillMaxSize(),
                   contentPadding =
                     PaddingValues(
-                      start = 14.dp,
-                      end = 14.dp,
-                      top = contentTopClearance + 8.dp,
+                      start = 0.dp,
+                      end = 0.dp,
+                      top = contentTopClearance + 6.dp,
                       bottom = bottomClearance,
                     ),
-                  verticalArrangement = Arrangement.spacedBy(14.dp),
+                  verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                   item(key = "feed_header") {
                     renderFeedHeader()
@@ -1482,7 +1468,7 @@ fun YouTubeTabScreen(
                       onSwipeRightPlayNext = { viewModel.enqueueVideoNext(video) },
                       onSwipeLeftAddToQueue = { viewModel.appendVideoToQueue(video) },
                     ) {
-                      MeeTubeVideoCard(
+                      YouTubeVideoCard(
                         video = video,
                         isSaved = isSaved,
                         compact = false,
@@ -1530,14 +1516,170 @@ fun YouTubeTabScreen(
           categorySlideX.animateTo(0f, tween(durationMillis = 210, easing = FastOutSlowInEasing))
         }
       }
+      val swipeDensity = androidx.compose.ui.platform.LocalDensity.current
+      val categorySwipeThresholdPx = with(swipeDensity) { 54.dp.toPx() }
+      val categorySwipeFlingPx = with(swipeDensity) { 360.dp.toPx() }
+      val categoryMaxVisualDragPx = with(swipeDensity) { 84.dp.toPx() }
+      val canSwipeCategories =
+        nestedTabSwipesEnabled &&
+          !isSearching &&
+          uiState.activeSearchLabel.isBlank() &&
+          uiState.selectedSubscriptionChannelId.isNullOrBlank() &&
+          uiState.selectedPlaylistId.isNullOrBlank() &&
+          categories.size > 1
+      val latestCategories by androidx.compose.runtime.rememberUpdatedState(categories)
+      val latestSelectedCategory by androidx.compose.runtime.rememberUpdatedState(uiState.selectedCategory)
+      val categoryDragOffsetPx = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+      var categorySettleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+      // Trap leftover horizontal nested-scroll/fling from inner carousels (MusicHeroDeck, Cosy season,
+      // Song mixes, etc.) so hitting the start of a carousel inside YouTube Music/Playlist/Saved never
+      // bubbles past YouTubeTabScreen straight into MainScreen's outer NavigationPager (Online Streaming).
+      val latestIsSearching by androidx.compose.runtime.rememberUpdatedState(isSearching)
+      val latestHasSearchLabel by androidx.compose.runtime.rememberUpdatedState(uiState.activeSearchLabel.isNotBlank())
+      val youtubeHorizontalTrapConnection =
+        remember {
+          object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPostScroll(
+              consumed: androidx.compose.ui.geometry.Offset,
+              available: androidx.compose.ui.geometry.Offset,
+              source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+            ): androidx.compose.ui.geometry.Offset {
+              if (available.x == 0f || latestIsSearching || latestHasSearchLabel) {
+                return androidx.compose.ui.geometry.Offset.Zero
+              }
+              val idx = latestCategories.indexOf(latestSelectedCategory).coerceAtLeast(0)
+              val yieldRightToOuter = idx == 0 && available.x > 0f
+              val yieldLeftToOuter = idx == latestCategories.lastIndex && available.x < 0f
+              return if (yieldRightToOuter || yieldLeftToOuter) {
+                androidx.compose.ui.geometry.Offset.Zero
+              } else {
+                androidx.compose.ui.geometry.Offset(x = available.x, y = 0f)
+              }
+            }
+
+            override suspend fun onPostFling(
+              consumed: androidx.compose.ui.unit.Velocity,
+              available: androidx.compose.ui.unit.Velocity,
+            ): androidx.compose.ui.unit.Velocity {
+              if (available.x == 0f || latestIsSearching || latestHasSearchLabel) {
+                return androidx.compose.ui.unit.Velocity.Zero
+              }
+              val idx = latestCategories.indexOf(latestSelectedCategory).coerceAtLeast(0)
+              val yieldRightToOuter = idx == 0 && available.x > 0f
+              val yieldLeftToOuter = idx == latestCategories.lastIndex && available.x < 0f
+              return if (yieldRightToOuter || yieldLeftToOuter) {
+                androidx.compose.ui.unit.Velocity.Zero
+              } else {
+                androidx.compose.ui.unit.Velocity(x = available.x, y = 0f)
+              }
+            }
+          }
+        }
       val pagerOrSearchBody: @Composable () -> Unit = {
         Box(
           modifier =
             Modifier
               .fillMaxSize()
+              .nestedScroll(youtubeHorizontalTrapConnection)
+              .then(
+                if (canSwipeCategories) {
+                  Modifier.pointerInput(
+                    canSwipeCategories,
+                    categorySwipeThresholdPx,
+                    categorySwipeFlingPx,
+                    categoryMaxVisualDragPx,
+                  ) {
+                    awaitEachGesture {
+                      val down = awaitFirstDown(requireUnconsumed = false)
+                      val startCategories = latestCategories
+                      val idx = startCategories.indexOf(latestSelectedCategory).coerceAtLeast(0)
+                      var rawTotalDx = 0f
+                      var claimed = false
+                      val velocityTracker = VelocityTracker()
+                      velocityTracker.addPosition(down.uptimeMillis, down.position)
+                      val change = awaitHorizontalTouchSlopOrCancellation(down.id) { pointerChange, overSlop ->
+                        // At the start/end YouTube sub-tab, yield immediately so MainScreen's
+                        // NavigationPager smoothly handles swiping to Online Streaming or the next main tab.
+                        val goingRightAtStart = idx == 0 && overSlop > 0f
+                        val goingLeftAtEnd = idx == startCategories.lastIndex && overSlop < 0f
+                        if (!goingRightAtStart && !goingLeftAtEnd) {
+                          pointerChange.consume()
+                          rawTotalDx = overSlop
+                          claimed = true
+                          velocityTracker.addPosition(pointerChange.uptimeMillis, pointerChange.position)
+                        }
+                      }
+                      if (!claimed || change == null) return@awaitEachGesture
+
+                      // Cancel any pending spring-back and lock ownership for the full gesture
+                      // so outer NavigationPager never steals mid-drag.
+                      categorySettleJob?.cancel()
+                      categoryDragOffsetPx.floatValue =
+                        (rawTotalDx * 0.45f).coerceIn(-categoryMaxVisualDragPx, categoryMaxVisualDragPx)
+                      var finished = false
+                      try {
+                        finished = horizontalDrag(change.id) { dragChange ->
+                          val dx = dragChange.positionChange().x
+                          dragChange.consume()
+                          rawTotalDx += dx
+                          val clampedRaw =
+                            when {
+                              idx == 0 && rawTotalDx > 0f -> rawTotalDx * 0.16f
+                              idx == startCategories.lastIndex && rawTotalDx < 0f -> rawTotalDx * 0.16f
+                              else -> rawTotalDx * 0.48f
+                            }
+                          categoryDragOffsetPx.floatValue =
+                            clampedRaw.coerceIn(-categoryMaxVisualDragPx, categoryMaxVisualDragPx)
+                          velocityTracker.addPosition(dragChange.uptimeMillis, dragChange.position)
+                        }
+                      } finally {
+                        val vx = if (finished) velocityTracker.calculateVelocity().x else 0f
+                        val goNext =
+                          (rawTotalDx <= -categorySwipeThresholdPx || vx <= -categorySwipeFlingPx) &&
+                            idx < startCategories.lastIndex
+                        val goPrev =
+                          (rawTotalDx >= categorySwipeThresholdPx || vx >= categorySwipeFlingPx) &&
+                            idx > 0
+                        when {
+                          goNext -> {
+                            categoryDragOffsetPx.floatValue = 0f
+                            viewModel.selectCategory(startCategories[idx + 1])
+                          }
+                          goPrev -> {
+                            categoryDragOffsetPx.floatValue = 0f
+                            viewModel.selectCategory(startCategories[idx - 1])
+                          }
+                          else -> {
+                            val startOffset = categoryDragOffsetPx.floatValue
+                            if (kotlin.math.abs(startOffset) > 0.5f && !reduceMotion) {
+                              categorySettleJob =
+                                coroutineScope.launch {
+                                  androidx.compose.animation.core.Animatable(startOffset).animateTo(
+                                    targetValue = 0f,
+                                    animationSpec =
+                                      androidx.compose.animation.core.spring(
+                                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                                        stiffness = androidx.compose.animation.core.Spring.StiffnessMedium,
+                                      ),
+                                  ) {
+                                    categoryDragOffsetPx.floatValue = value
+                                  }
+                                }
+                            } else {
+                              categoryDragOffsetPx.floatValue = 0f
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                } else {
+                  Modifier
+                },
+              )
               .graphicsLayer {
                 alpha = categoryAlpha.value
-                translationX = categorySlideX.value
+                translationX = categorySlideX.value + categoryDragOffsetPx.floatValue
               },
         ) {
           feedBody()
@@ -1571,11 +1713,11 @@ fun YouTubeTabScreen(
     }
   }
 
-  // MeeTube Watch / Quality / Up-Next Sheet
+  // YouTube Watch / Quality / Up-Next Sheet
   uiState.selectedVideo?.let { selected ->
     val isSaved = savedVideos.any { it.videoId == selected.videoId }
     val isSubscribed = selected.channelId.isNotBlank() && subscriptions.any { it.channelId == selected.channelId }
-    MeeTubeWatchSheet(
+    YouTubeWatchSheet(
       selected = selected,
       channelAvatarUrl = uiState.channelAvatars[selected.channelId],
       description = uiState.selectedDescription,
@@ -1715,7 +1857,7 @@ fun YouTubeTabScreen(
   }
 
   uiState.verifyDialogUrl?.let { verifyUrl ->
-    MeeTubeVerifyWebViewDialog(
+    YouTubeVerifyWebViewDialog(
       url = verifyUrl,
       onDoneAndRetry = { viewModel.finishVerificationDialog(retryCurrentVideo = true) },
       onDismiss = { viewModel.finishVerificationDialog(retryCurrentVideo = false) },
@@ -2362,6 +2504,7 @@ private fun FeedHeaderPreamble(
   banner: String?,
   isSubscriptionsTab: Boolean,
   subscriptions: List<app.video.player.data.youtube.YouTubeChannelSubscription>,
+  channelAvatars: Map<String, String> = emptyMap(),
   selectedSubscriptionChannelId: String?,
   channelContentMode: YouTubeChannelContentMode = YouTubeChannelContentMode.VIDEOS,
   activeSearchLabel: String,
@@ -2369,6 +2512,7 @@ private fun FeedHeaderPreamble(
   config: app.video.player.data.youtube.YouTubeTabConfig,
   onDismissBanner: () -> Unit,
   onSelectChannel: (String?) -> Unit,
+  onRemoveChannel: (String) -> Unit = {},
   onSelectChannelContentMode: (YouTubeChannelContentMode) -> Unit = {},
   onOpenSettings: () -> Unit,
 ) {
@@ -2411,14 +2555,14 @@ private fun FeedHeaderPreamble(
         }
         if (showChannelModeToggle) {
           val selectedChannel = subscriptions.firstOrNull { it.channelId == selectedSubscriptionChannelId }
-          MeeTubeGlassPillButton(
+          YouTubeGlassPillButton(
             text = "All (${subscriptions.size})",
             icon = Icons.RoundedFilled.ArrowBackClassic,
             onClick = { onSelectChannel(null) },
             modifier = Modifier.height(32.dp),
           )
           if (selectedChannel != null) {
-            MeeTubeGlassPillButton(
+            YouTubeGlassPillButton(
               text = selectedChannel.name,
               highlighted = true,
               onClick = {},
@@ -2426,7 +2570,7 @@ private fun FeedHeaderPreamble(
             )
           }
           YouTubeChannelContentMode.entries.forEach { mode ->
-            MeeTubeGlassPillButton(
+            YouTubeGlassPillButton(
               text = mode.title,
               highlighted = channelContentMode == mode,
               onClick = { onSelectChannelContentMode(mode) },
@@ -2512,7 +2656,7 @@ internal fun ChannelLoadMoreFooter(
     if (isLoadingMore) {
       CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
     } else {
-      MeeTubeGlassPillButton(
+      YouTubeGlassPillButton(
         text = label,
         onClick = onLoadMore,
       )
@@ -2671,7 +2815,7 @@ private fun YouTubePlaylistsOverviewContent(
         headerSection()
       }
       gridItems(filteredPlaylists, key = { it.playlistId }, contentType = { "yt_playlist_grid" }) { playlist ->
-        MeeTubePlaylistGridCard(
+        YouTubePlaylistGridCard(
           playlist = playlist,
           compact = true,
           onClick = { onOpenPlaylist(playlist) },
@@ -2705,7 +2849,7 @@ private fun YouTubePlaylistsOverviewContent(
           contentType = { if (viewMode == YouTubeViewMode.CARD) "yt_playlist_card" else "yt_playlist_row" },
         ) { playlist ->
           if (viewMode == YouTubeViewMode.CARD) {
-            MeeTubePlaylistGridCard(
+            YouTubePlaylistGridCard(
               playlist = playlist,
               compact = false,
               onClick = { onOpenPlaylist(playlist) },
@@ -3079,20 +3223,20 @@ private fun YouTubePlaylistDetailContent(
                 Spacer(Modifier.width(4.dp))
                 Text("Play All", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
               }
-              MeeTubeGlassPillButton(
+              YouTubeGlassPillButton(
                 text = "Shuffle",
                 icon = Icons.RoundedFilled.Shuffle,
                 onClick = onShufflePlay,
               )
             }
             if (playlist.isFromAccount) {
-              MeeTubeGlassPillButton(
+              YouTubeGlassPillButton(
                 text = "Refresh",
                 icon = Icons.RoundedFilled.Refresh,
                 onClick = onRefresh,
               )
             } else {
-              MeeTubeGlassPillButton(
+              YouTubeGlassPillButton(
                 text = "Delete Playlist",
                 icon = Icons.RoundedFilled.Delete,
                 onClick = onDeletePlaylist,
@@ -3173,7 +3317,7 @@ private fun YouTubePlaylistDetailContent(
         contentType = { "playlist_video_grid" },
       ) { (idx, video) ->
         val isSaved = video.videoId in savedVideoIds
-        MeeTubeVideoCard(
+        YouTubeVideoCard(
           video = video,
           isSaved = isSaved,
           compact = true,
@@ -3219,7 +3363,7 @@ private fun YouTubePlaylistDetailContent(
         ) { (idx, video) ->
           val isSaved = video.videoId in savedVideoIds
           if (viewMode == YouTubeViewMode.CARD) {
-            MeeTubeVideoCard(
+            YouTubeVideoCard(
               video = video,
               isSaved = isSaved,
               compact = false,
@@ -3318,7 +3462,7 @@ private fun YouTubePlaylistEpisodeCard(
           )
         }
         if (video.isMembersOnly) {
-          MeeTubeMembersOnlyBadge(
+          YouTubeMembersOnlyBadge(
             modifier = Modifier.align(Alignment.TopStart).padding(5.dp),
           )
         }
@@ -3329,14 +3473,14 @@ private fun YouTubePlaylistEpisodeCard(
             else -> video.durationText
           }
         if (badge.isNotBlank()) {
-          MeeTubeDurationBadge(
+          YouTubeDurationBadge(
             durationText = badge,
             isLive = video.isLive,
             isUpcoming = video.isUpcoming,
             modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp),
           )
         }
-        MeeTubeThumbnailProgressBar(
+        YouTubeThumbnailProgressBar(
           watchProgress = watchProgress,
           modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
         )
@@ -3354,7 +3498,7 @@ private fun YouTubePlaylistEpisodeCard(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          MeeTubeChannelAvatar(
+          YouTubeChannelAvatar(
             name = video.channelName,
             channelId = video.channelId,
             avatarUrl = channelAvatarUrl ?: video.channelAvatarUrl,
@@ -3392,7 +3536,7 @@ private fun YouTubePlaylistEpisodeCard(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        MeeTubeCardActionPill(
+        YouTubeCardActionPill(
           icon = Icons.RoundedFilled.Download,
           label = "Download",
           contentDescription = "Download",
@@ -3401,14 +3545,14 @@ private fun YouTubePlaylistEpisodeCard(
           compact = false,
           onClick = onDownload,
         )
-        MeeTubeCardActionPill(
+        YouTubeCardActionPill(
           icon = Icons.RoundedFilled.Headset,
           label = "Audio",
           contentDescription = "Audio Mode",
           compact = false,
           onClick = onAudio,
         )
-        MeeTubeCardActionPill(
+        YouTubeCardActionPill(
           icon = Icons.RoundedFilled.Bookmark,
           label = if (isSaved) "Saved" else "Save",
           contentDescription = if (isSaved) "Saved" else "Save",
@@ -3423,7 +3567,7 @@ private fun YouTubePlaylistEpisodeCard(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         if (canRemove) {
-          MeeTubeCardActionPill(
+          YouTubeCardActionPill(
             icon = Icons.RoundedFilled.Close,
             label = null,
             contentDescription = "Remove from playlist",
@@ -3432,7 +3576,7 @@ private fun YouTubePlaylistEpisodeCard(
             onClick = onRemove,
           )
         }
-        MeeTubeCardActionPill(
+        YouTubeCardActionPill(
           icon = Icons.RoundedFilled.MoreVert,
           label = null,
           contentDescription = "Watch details & quality",
@@ -3451,92 +3595,9 @@ private fun SwipeToQueueCard(
   onSwipeLeftAddToQueue: () -> Unit,
   content: @Composable () -> Unit,
 ) {
-  val density = androidx.compose.ui.platform.LocalDensity.current
-  val thresholdPx = with(density) { 84.dp.toPx() }
-  val maxDragPx = with(density) { 124.dp.toPx() }
-  val offsetX = remember { androidx.compose.animation.core.Animatable(0f) }
-  val scope = rememberCoroutineScope()
-  val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-  var triggeredDirection by remember { mutableIntStateOf(0) }
-
-  val swipeDirection by remember {
-    androidx.compose.runtime.derivedStateOf {
-      val x = offsetX.value
-      when {
-        x > 8f -> 1
-        x < -8f -> -1
-        else -> 0
-      }
-    }
-  }
-
+  // Horizontal swipe-to-Play-Next / Add-to-Queue disabled on YouTube video posters per user preference.
   Box(modifier = modifier.fillMaxWidth()) {
-    if (swipeDirection != 0) {
-      val isRight = swipeDirection > 0
-      val accent = if (isRight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
-      Box(
-        modifier =
-          Modifier
-            .matchParentSize()
-            .clip(RoundedCornerShape(18.dp))
-            .graphicsLayer {
-              alpha = (kotlin.math.abs(offsetX.value) / thresholdPx).coerceIn(0.35f, 1f)
-            }
-            .background(accent.copy(alpha = 0.24f))
-            .padding(horizontal = 16.dp),
-        contentAlignment = if (isRight) Alignment.CenterStart else Alignment.CenterEnd,
-      ) {
-        Text(
-          text = if (isRight) "Play Next" else "Add to Queue",
-          style = MaterialTheme.typography.labelLarge,
-          fontWeight = FontWeight.Bold,
-          color = accent,
-        )
-      }
-    }
-
-    Box(
-      modifier =
-        Modifier
-          .graphicsLayer { translationX = offsetX.value }
-          .draggable(
-            orientation = Orientation.Horizontal,
-            state =
-              rememberDraggableState { delta ->
-                val target = (offsetX.value + delta).coerceIn(-maxDragPx, maxDragPx)
-                val newDir =
-                  when {
-                    target >= thresholdPx -> 1
-                    target <= -thresholdPx -> -1
-                    else -> 0
-                  }
-                if (newDir != 0 && newDir != triggeredDirection) {
-                  triggeredDirection = newDir
-                  haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                } else if (newDir == 0) {
-                  triggeredDirection = 0
-                }
-                scope.launch { offsetX.snapTo(target) }
-              },
-            onDragStopped = {
-              val finalOffset = offsetX.value
-              if (finalOffset >= thresholdPx) {
-                onSwipeRightPlayNext()
-              } else if (finalOffset <= -thresholdPx) {
-                onSwipeLeftAddToQueue()
-              }
-              triggeredDirection = 0
-              scope.launch {
-                offsetX.animateTo(
-                  0f,
-                  androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMedium),
-                )
-              }
-            },
-          ),
-    ) {
-      content()
-    }
+    content()
   }
 }
 
@@ -3624,7 +3685,7 @@ private fun YouTubeDownloadsContent(
       }
     } else {
       items(downloads, key = { "yt_dl_${it.id}" }, contentType = { "yt_dl_row" }) { item ->
-        MeeTubeDownloadRow(
+        YouTubeDownloadingRow(
           download = item,
           onPlay = { onPlay(item) },
           onPause = { onPause(item) },
@@ -3731,7 +3792,7 @@ private fun YouTubeDislikedContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        MeeTubeGlassPillButton(
+        YouTubeGlassPillButton(
           text = "Restore All",
           icon = Icons.RoundedFilled.Refresh,
           onClick = onRestoreAll,
@@ -3985,7 +4046,7 @@ private fun YouTubeSubscriptionsPickerSheet(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              MeeTubeChannelAvatar(
+              YouTubeChannelAvatar(
                 name = sub.name,
                 channelId = sub.channelId,
                 avatarUrl = channelAvatars[sub.channelId] ?: sub.avatarUrl,

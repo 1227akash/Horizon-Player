@@ -148,6 +148,7 @@ import app.video.player.ui.liquidglass.drawShapeTint
 import app.video.player.ui.liquidglass.liquidGlassEffects
 import app.video.player.ui.liquidglass.outsideShadow
 import app.video.player.ui.liquidglass.rememberLiquidGlassSettings
+import app.video.player.ui.liquidglass.rememberSurfaceBorderScale
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
@@ -1842,7 +1843,10 @@ fun AudioPlayerControls(
                 onClick = {
                   moreMenuExpanded = false
                   val enabled = !bitPerfectAudio
-                  audioPreferences.bitPerfectAutoEnabled.set(false)
+                  val hasUsbDac = app.video.player.audio.UsbDacMonitor.getConnectedDacName(context) != null
+                  // Keep auto-disable armed when enabled with a USB DAC attached so unplugging
+                  // the DAC always turns Bit-Perfect back OFF automatically.
+                  audioPreferences.bitPerfectAutoEnabled.set(enabled && hasUsbDac)
                   audioPreferences.bitPerfectAudio.set(enabled)
                   if (enabled) audioPreferences.autoEqEnabled.set(false)
                   PlaybackSession.onBitPerfectToggled(enabled)
@@ -1859,7 +1863,7 @@ fun AudioPlayerControls(
               )
 
               AppDropdownMenuItem(
-                text = { Text("Audio Details") },
+                text = { Text("Song Details") },
                 leadingIcon = {
                   Icon(
                     imageVector = Icons.RoundedFilled.Info,
@@ -1871,7 +1875,7 @@ fun AudioPlayerControls(
                 itemCount = menuItemCount,
                 onClick = {
                   moreMenuExpanded = false
-                  onOpenSheet(Sheets.AudioProperties)
+                  onOpenSheet(Sheets.MediaInfo)
                 },
               )
             }
@@ -3027,7 +3031,12 @@ fun AudioPlayerControls(
       val prevEnabled = if (isAudiobook) bookChapterIndex >= 0 else playlistModeEnabled
       val nextEnabled = if (isAudiobook) bookChapterIndex >= 0 && bookChapterIndex < chapters.lastIndex else playlistModeEnabled
       val ytFeedbackVideo = currentYouTubeVideo?.takeIf { !isAudiobook }
-      val useWeightedPortraitControls = isPortrait && !isAudiobook
+      val rowSpacing =
+        when {
+          ytFeedbackVideo != null && isPortrait -> 10.dp
+          isPortrait -> 14.dp
+          else -> 16.dp
+        }
       Row(
         modifier =
           Modifier
@@ -3035,20 +3044,34 @@ fun AudioPlayerControls(
             .then(if (isAudiobook) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
         horizontalArrangement =
           Arrangement.spacedBy(
-            16.dp,
+            rowSpacing,
             Alignment.CenterHorizontally,
           ),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         val audioButtonScale = playerButtonsScale.coerceIn(0.7f, 1.4f)
-        val feedbackButtonSize = (if (isPortrait) 42.dp else 48.dp) * audioButtonScale
-        val feedbackIconSize = (if (isPortrait) 21.dp else 22.dp) * audioButtonScale
-        // LastWave-style circular prev/next buttons with spring nudge animation.
+        val hasFeedbackRow = ytFeedbackVideo != null && isPortrait
+        val feedbackButtonSize = (if (isPortrait) 40.dp else 46.dp) * audioButtonScale
+        val feedbackIconSize = (if (isPortrait) 20.dp else 22.dp) * audioButtonScale
+        val playButtonHeight = (if (isPortrait) 58.dp else 54.dp) * audioButtonScale
+        val playButtonWidth =
+          when {
+            hasFeedbackRow -> 120.dp
+            isPortrait -> 136.dp
+            else -> 150.dp
+          } * audioButtonScale
+        // Circular prev/next buttons matching play/pause height with spring nudge animation.
         val skipShape = CircleShape
         val skipBoxModifier = Modifier
         val skipModifier =
           if (!isAudiobook) {
-            Modifier.size((if (isPortrait) 58.dp else 56.dp) * audioButtonScale)
+            val sideSize =
+              when {
+                hasFeedbackRow -> 52.dp
+                isPortrait -> 58.dp
+                else -> 54.dp
+              } * audioButtonScale
+            Modifier.size(sideSize)
           } else {
             Modifier.size(48.dp * audioButtonScale)
           }
@@ -3057,11 +3080,11 @@ fun AudioPlayerControls(
         val playPulse = remember { Animatable(1f) }
         val reduceTransportMotion = AppMotion.playerReducedMotion()
         val playCorner by animateDpAsState(
-          targetValue = if (isPlaying) 18.dp else 32.dp,
+          targetValue = if (isPlaying) 16.dp * audioButtonScale else playButtonHeight / 2f,
           animationSpec =
             if (reduceTransportMotion) snap()
             else spring(dampingRatio = 0.68f, stiffness = 420f),
-          label = "lastWavePlayCorner",
+          label = "playPauseShapeCorner",
         )
         val sideGlassColor =
           if (isDarkTheme) Color.White.copy(alpha = 0.14f)
@@ -3150,7 +3173,7 @@ fun AudioPlayerControls(
                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
               },
             modifier = Modifier
-              .size((if (isAudiobook) 28.dp else 31.dp) * audioButtonScale)
+              .size(28.dp * audioButtonScale)
               .graphicsLayer { translationX = prevNudge.value },
           )
         }
@@ -3166,6 +3189,7 @@ fun AudioPlayerControls(
           }
         }
         val playPillShape = RoundedCornerShape(playCorner)
+        val borderScale = rememberSurfaceBorderScale()
         ReactiveSurfaceButton(
           onClick = {
             if (!reduceTransportMotion) {
@@ -3178,12 +3202,7 @@ fun AudioPlayerControls(
           },
           shape = playPillShape,
           color = MaterialTheme.colorScheme.primary,
-          boxModifier =
-            if (useWeightedPortraitControls) {
-              Modifier.weight(1f)
-            } else {
-              Modifier
-            },
+          boxModifier = Modifier,
           tooltipTitle = stringResource(if (isPlaying) R.string.audiobook_pause else R.string.ui_play),
           tooltipDescription = if (isPlaying) "Pause audio playback" else "Resume audio playback",
           modifier =
@@ -3194,28 +3213,26 @@ fun AudioPlayerControls(
                 scaleX = s
                 scaleY = s
               }
-              .outsideShadow(playPillShape, radius = 12.dp, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-              .border(
-                1.5.dp,
-                Brush.verticalGradient(
-                  listOf(
-                    Color.White.copy(alpha = 0.50f),
-                    Color.White.copy(alpha = 0.15f),
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
-                  ),
-                ),
-                playPillShape,
-              )
+              .outsideShadow(playPillShape, radius = 6.dp, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
               .then(
-                if (useWeightedPortraitControls) {
-                  Modifier.widthIn(min = 112.dp, max = 188.dp).fillMaxWidth()
-                } else {
-                  Modifier.width(
-                    (if (isPortrait) 164.dp else 178.dp) * audioButtonScale,
+                if (borderScale > 0f) {
+                  Modifier.border(
+                    1.dp,
+                    Brush.verticalGradient(
+                      listOf(
+                        Color.White.copy(alpha = 0.36f * borderScale),
+                        Color.White.copy(alpha = 0.12f * borderScale),
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.20f * borderScale),
+                      ),
+                    ),
+                    playPillShape,
                   )
+                } else {
+                  Modifier
                 },
               )
-              .height((if (isPortrait) 64.dp else 58.dp) * audioButtonScale),
+              .width(playButtonWidth)
+              .height(playButtonHeight),
           shadowElevation = 0.dp,
         ) {
           Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
@@ -3223,7 +3240,7 @@ fun AudioPlayerControls(
               imageVector = if (isPlaying) Icons.RoundedFilled.Pause else Icons.RoundedFilled.PlayArrow,
               contentDescription = stringResource(if (isPlaying) R.string.audiobook_pause else R.string.ui_play),
               tint = MaterialTheme.colorScheme.onPrimary,
-              modifier = Modifier.size((if (isPortrait) 38.dp else 34.dp) * audioButtonScale),
+              modifier = Modifier.size((if (isPortrait) 32.dp else 30.dp) * audioButtonScale),
               reduceMotion = reduceTransportMotion,
             )
           }
@@ -3277,7 +3294,7 @@ fun AudioPlayerControls(
                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
               },
             modifier = Modifier
-              .size((if (isAudiobook) 28.dp else 31.dp) * audioButtonScale)
+              .size(28.dp * audioButtonScale)
               .graphicsLayer { translationX = nextNudge.value },
           )
         }
@@ -4780,28 +4797,40 @@ private fun Modifier.audioGlassSurface(
       1f to adjustedContainerColor.copy(alpha = (adjustedContainerColor.alpha * 1.05f).coerceIn(0f, 1f)),
     )
   }
-  if (backdrop != null && shape is CornerBasedShape) {
+  val interfaceStyle = app.video.player.ui.liquidglass.rememberSurfaceInterfaceStyle()
+  val isBlurInterface =
+    interfaceStyle == app.video.player.preferences.SurfaceInterfaceStyle.LiquidGlass ||
+      interfaceStyle == app.video.player.preferences.SurfaceInterfaceStyle.FrostedSatin
+  if (backdrop != null && isBlurInterface && shape is CornerBasedShape) {
     val settings = rememberLiquidGlassSettings()
-    val reducedMotion = AppMotion.playerReducedMotion()
-    val rememberedHighlight = remember(settings, reducedMotion, highlightAlpha, isDark) {
+    val borderScale = rememberSurfaceBorderScale()
+    val isSatin = interfaceStyle == app.video.player.preferences.SurfaceInterfaceStyle.FrostedSatin
+    val reducedMotion = AppMotion.playerReducedMotion() || isSatin
+    val rememberedHighlight = remember(settings, reducedMotion, highlightAlpha, isDark, borderScale, isSatin) {
       settings.highlight(
         Highlight.Ambient.copy(
-          alpha = (if (reducedMotion) highlightAlpha * 0.7f else highlightAlpha * 1.25f)
-            .coerceIn(0.18f, if (isDark) 0.50f else 0.65f),
+          alpha = if (isSatin) 0.12f * borderScale else (if (reducedMotion) highlightAlpha * 0.7f else highlightAlpha * 1.25f)
+            .coerceIn(0.18f, if (isDark) 0.50f else 0.65f) * borderScale,
         ),
       )
     }
-    val rememberedShadow = remember(elevation, isDark) {
+    val rememberedShadow = remember(elevation, isDark, isSatin) {
       Shadow(
-        radius = (elevation * 2f).coerceAtLeast(4.dp),
-        color = Color.Black.copy(alpha = if (isDark) 0.28f else 0.14f),
+        radius = if (isSatin) 4.dp else (elevation * 2f).coerceAtLeast(4.dp),
+        color = Color.Black.copy(alpha = if (isSatin) 0.10f else if (isDark) 0.28f else 0.14f),
       )
     }
-    val rememberedInnerShadow = remember(isDark) {
+    val rememberedInnerShadow = remember(isDark, borderScale, isSatin) {
       InnerShadow(
         radius = 2.dp,
-        color = Color.White.copy(alpha = if (isDark) 0.16f else 0.30f),
+        color = Color.White.copy(alpha = if (isSatin) 0.04f * borderScale else (if (isDark) 0.16f else 0.30f) * borderScale),
       )
+    }
+    val effectiveFill = if (isSatin) {
+      val sFill = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)
+      Brush.verticalGradient(listOf(sFill, sFill))
+    } else {
+      fill
     }
     return this.drawBackdrop(
       backdrop = backdrop,
@@ -4809,20 +4838,21 @@ private fun Modifier.audioGlassSurface(
       effects = {
         liquidGlassEffects(
           settings,
-          blurRadius = 18.dp.toPx(),
+          blurRadius = if (isSatin) 26.dp.toPx() else 18.dp.toPx(),
           refractionHeight = 14.dp.toPx(),
           refractionAmount = 22.dp.toPx(),
-          vibrant = true,
+          vibrant = !isSatin,
           refractionEnabled = !reducedMotion,
         )
       },
       highlight = { rememberedHighlight },
       shadow = { rememberedShadow },
       innerShadow = { rememberedInnerShadow },
-      onDrawSurface = { drawShapeTint(shape, fill) },
+      onDrawSurface = { drawShapeTint(shape, effectiveFill) },
     )
   }
-  val specularBorder = remember(isDark, containerColor, highlightAlpha, baseFallbackColor, outlineVariantColor, outlineColor) {
+  val borderScale = rememberSurfaceBorderScale()
+  val specularBorder = remember(isDark, containerColor, highlightAlpha, baseFallbackColor, outlineVariantColor, outlineColor, borderScale) {
     val adjustedContainerColor = if (isDark) {
       containerColor
     } else {
@@ -4833,28 +4863,58 @@ private fun Modifier.audioGlassSurface(
     if (isDark) {
       Brush.verticalGradient(
         listOf(
-          Color.White.copy(alpha = highlightAlpha),
-          Color.White.copy(alpha = highlightAlpha * 0.25f),
-          Color.White.copy(alpha = highlightAlpha * 0.05f),
-          adjustedContainerColor.copy(alpha = 0.20f),
+          Color.White.copy(alpha = highlightAlpha * borderScale),
+          Color.White.copy(alpha = highlightAlpha * 0.25f * borderScale),
+          Color.White.copy(alpha = highlightAlpha * 0.05f * borderScale),
+          adjustedContainerColor.copy(alpha = 0.20f * borderScale),
         ),
       )
     } else {
       Brush.verticalGradient(
         listOf(
-          Color.White.copy(alpha = (highlightAlpha * 1.5f).coerceIn(0f, 1f)),
-          outlineVariantColor.copy(alpha = 0.40f),
-          outlineVariantColor.copy(alpha = 0.25f),
-          outlineColor.copy(alpha = 0.15f),
+          Color.White.copy(alpha = (highlightAlpha * 1.5f).coerceIn(0f, 1f) * borderScale),
+          outlineVariantColor.copy(alpha = 0.40f * borderScale),
+          outlineVariantColor.copy(alpha = 0.25f * borderScale),
+          outlineColor.copy(alpha = 0.15f * borderScale),
         ),
       )
     }
   }
+  val styledFill = when (interfaceStyle) {
+    app.video.player.preferences.SurfaceInterfaceStyle.AmoledMatte -> {
+      val c = if (isDark) Color(0xFF15161A) else Color(0xFFE8EAED)
+      Brush.verticalGradient(listOf(c, c))
+    }
+    app.video.player.preferences.SurfaceInterfaceStyle.MaterialExpressive ->
+      Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.surfaceContainerHigh))
+    app.video.player.preferences.SurfaceInterfaceStyle.MinimalOutline -> {
+      val c = if (isDark) Color(0xFF060608) else Color(0xFFFFFFFF)
+      Brush.verticalGradient(listOf(c, c))
+    }
+    else -> fill
+  }
+  val effectiveBorderWidth = if (interfaceStyle == app.video.player.preferences.SurfaceInterfaceStyle.MinimalOutline) 1.dp else borderWidth
   return this
-    .outsideShadow(shape, radius = elevation)
+    .then(
+      if (interfaceStyle != app.video.player.preferences.SurfaceInterfaceStyle.MinimalOutline &&
+        interfaceStyle != app.video.player.preferences.SurfaceInterfaceStyle.AmoledMatte
+      ) Modifier.outsideShadow(shape, radius = elevation) else Modifier,
+    )
     .clip(shape)
-    .background(fill, shape)
-    .border(borderWidth, specularBorder, shape)
+    .background(styledFill, shape)
+    .then(
+      when {
+        interfaceStyle == app.video.player.preferences.SurfaceInterfaceStyle.MinimalOutline ->
+          Modifier.border(
+            1.dp,
+            (if (isDark) Color.White else Color.Black).copy(alpha = 0.28f),
+            shape,
+          )
+        interfaceStyle == app.video.player.preferences.SurfaceInterfaceStyle.MaterialExpressive -> Modifier
+        borderScale > 0f -> Modifier.border(effectiveBorderWidth, specularBorder, shape)
+        else -> Modifier
+      },
+    )
 }
 
 private fun String.stripAudioExtension(): String {

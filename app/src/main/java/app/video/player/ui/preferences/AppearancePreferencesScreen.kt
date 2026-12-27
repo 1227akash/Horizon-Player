@@ -55,6 +55,8 @@ import app.video.player.preferences.AppearancePreferences
 import app.video.player.preferences.AudioPulsingProgressStyle
 import app.video.player.preferences.BottomNavigationBarStyle
 import app.video.player.preferences.SettingsScreenStyle
+import app.video.player.preferences.SurfaceBorderStyle
+import app.video.player.preferences.SubCategoryBarStyle
 import app.video.player.preferences.DualHorizonHeaderStyle
 import app.video.player.preferences.HeroSpotlightSeekbarStyle
 import app.video.player.preferences.BrowserPreferences
@@ -297,6 +299,11 @@ object AppearancePreferencesScreen : Screen {
             // belong to the per-item connected background group.
             Column(modifier = Modifier.fillMaxWidth()) {
               val settingsScreenStyle by preferences.settingsScreenStyle.collectAsState()
+              val surfaceBorderStyle by preferences.surfaceBorderStyle.collectAsState()
+              val subCategoryBarStyle by preferences.subCategoryBarStyle.collectAsState()
+              val showDailyGreeting by preferences.showDailyGreeting.collectAsState()
+              val showIndianFestivalWishes by preferences.showIndianFestivalWishes.collectAsState()
+              val swipeBetweenMainTabs by preferences.swipeBetweenMainTabs.collectAsState()
               PreferenceCard {
                 ExpressivePreferenceItem(standalone = true) {
                   ListPreference(
@@ -309,6 +316,98 @@ object AppearancePreferencesScreen : Screen {
                     summary = {
                       Text(
                         text = stringResource(settingsScreenStyle.titleRes),
+                        color = MaterialTheme.colorScheme.outline,
+                      )
+                    },
+                  )
+                }
+              }
+
+              PreferenceCard {
+                ExpressivePreferenceItem(standalone = true) {
+                  ListPreference(
+                    modifier = Modifier.settingsSearchTarget(R.string.pref_border_style_title),
+                    value = surfaceBorderStyle,
+                    onValueChange = preferences.surfaceBorderStyle::set,
+                    values = SurfaceBorderStyle.entries,
+                    valueToText = { AnnotatedString(stringResource(it.titleRes)) },
+                    title = { Text(stringResource(R.string.pref_border_style_title)) },
+                    summary = {
+                      Text(
+                        text = stringResource(surfaceBorderStyle.summaryRes),
+                        color = MaterialTheme.colorScheme.outline,
+                      )
+                    },
+                  )
+                }
+              }
+
+              PreferenceCard {
+                ExpressivePreferenceItem(standalone = true) {
+                  ListPreference(
+                    modifier = Modifier.settingsSearchTarget(R.string.pref_sub_category_style_title),
+                    value = subCategoryBarStyle,
+                    onValueChange = preferences.subCategoryBarStyle::set,
+                    values = SubCategoryBarStyle.entries,
+                    valueToText = { AnnotatedString(stringResource(it.titleRes)) },
+                    title = { Text(stringResource(R.string.pref_sub_category_style_title)) },
+                    summary = {
+                      Text(
+                        text = stringResource(subCategoryBarStyle.summaryRes),
+                        color = MaterialTheme.colorScheme.outline,
+                      )
+                    },
+                  )
+                }
+              }
+
+              PreferenceCard {
+                ExpressivePreferenceItem(standalone = false) {
+                  SwitchPreference(
+                    modifier = Modifier.settingsSearchTarget(R.string.pref_home_daily_greeting_title),
+                    value = showDailyGreeting,
+                    onValueChange = { enabled ->
+                      preferences.showDailyGreeting.set(enabled)
+                      if (enabled) preferences.dismissedGreetingKey.set("")
+                    },
+                    title = { Text(stringResource(R.string.pref_home_daily_greeting_title)) },
+                    summary = {
+                      Text(
+                        text = stringResource(R.string.pref_home_daily_greeting_summary),
+                        color = MaterialTheme.colorScheme.outline,
+                      )
+                    },
+                  )
+                }
+                ExpressivePreferenceItem(standalone = false) {
+                  SwitchPreference(
+                    modifier = Modifier.settingsSearchTarget(R.string.pref_home_festival_wishes_title),
+                    value = showIndianFestivalWishes,
+                    onValueChange = { enabled ->
+                      preferences.showIndianFestivalWishes.set(enabled)
+                      if (enabled) preferences.dismissedGreetingKey.set("")
+                    },
+                    title = { Text(stringResource(R.string.pref_home_festival_wishes_title)) },
+                    summary = {
+                      Text(
+                        text = stringResource(R.string.pref_home_festival_wishes_summary),
+                        color = MaterialTheme.colorScheme.outline,
+                      )
+                    },
+                  )
+                }
+              }
+
+              PreferenceCard {
+                ExpressivePreferenceItem(standalone = true) {
+                  SwitchPreference(
+                    modifier = Modifier.settingsSearchTarget(R.string.pref_swipe_between_main_tabs_title),
+                    value = swipeBetweenMainTabs,
+                    onValueChange = preferences.swipeBetweenMainTabs::set,
+                    title = { Text(stringResource(R.string.pref_swipe_between_main_tabs_title)) },
+                    summary = {
+                      Text(
+                        text = stringResource(R.string.pref_swipe_between_main_tabs_summary),
                         color = MaterialTheme.colorScheme.outline,
                       )
                     },

@@ -3,7 +3,7 @@ message: "If you use this build of Horizon Player, please cite the repository be
 type: software
 title: "Horizon Player"
 abstract: "A modern, ultra-lightweight Android video and music player powered by libmpv, Oboe, and Jetpack Compose."
-version: 1.5.9
+version: 1.6.0
 authors:
   - name: "Akash Tiwari"
     alias: "1227akash"

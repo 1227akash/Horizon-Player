@@ -13,6 +13,7 @@ import android.content.Context
 import android.os.Build
 import androidx.annotation.StringRes
 import app.video.player.R
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -37,7 +38,15 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import app.video.player.preferences.preference.PreferenceStore
 import app.video.player.preferences.preference.Preference
+import app.video.player.preferences.preference.collectAsState
 import app.video.player.preferences.preference.getEnum
+import app.video.player.ui.liquidglass.rememberSurfaceBorderScale
+import app.video.player.ui.liquidglass.rememberSurfaceInterfaceStyle
+import app.video.player.ui.liquidglass.rememberSurfaceIsDark
+import app.video.player.ui.liquidglass.styledBorderStroke
+import app.video.player.ui.liquidglass.styledSolidBackground
+import app.video.player.ui.theme.LocalAppWallpaperActive
+import org.koin.compose.koinInject
 import app.video.player.ui.background.BackgroundType
 import app.video.player.ui.background.RandomInterval
 import app.video.player.ui.theme.AppTheme
@@ -97,6 +106,19 @@ class AppearancePreferences(
     preferenceStore.getEnum("bottom_navigation_bar_style", BottomNavigationBarStyle.FullDocked)
   val settingsScreenStyle =
     preferenceStore.getEnum("settings_screen_style", SettingsScreenStyle.Android17Blur)
+  val surfaceBorderStyle =
+    preferenceStore.getEnum("surface_border_style", SurfaceBorderStyle.Crisp)
+  val subCategoryBarStyle =
+    preferenceStore.getEnum("sub_category_bar_style", SubCategoryBarStyle.SoftTonalPills)
+  val showDailyGreeting = preferenceStore.getBoolean("show_daily_greeting", true)
+  val showIndianFestivalWishes = preferenceStore.getBoolean("show_indian_festival_wishes", true)
+  val dismissedGreetingKey = preferenceStore.getString("dismissed_greeting_key", "")
+  val swipeBetweenMainTabs = preferenceStore.getBoolean("swipe_between_main_tabs", false)
+  val dailyWallpaperSource = preferenceStore.getEnum("daily_wallpaper_source", DailyWallpaperSource.Off)
+  val dailyWallpaperCategory = preferenceStore.getEnum("daily_wallpaper_category", DailyWallpaperCategory.Amoled)
+  val dailyWallpaperLastDate = preferenceStore.getString("daily_wallpaper_last_date", "")
+  val dailyWallpaperCredit = preferenceStore.getString("daily_wallpaper_credit", "")
+  val surfaceInterfaceStyle = preferenceStore.getEnum("surface_interface_style", SurfaceInterfaceStyle.LiquidGlass)
   val hideNavigationBarLabels = preferenceStore.getBoolean("hide_navigation_bar_labels", false)
   val shrinkNavigationBarOnScroll = preferenceStore.getBoolean("shrink_navigation_bar_on_scroll", false)
   val progressiveNavigationBlur = preferenceStore.getBoolean("progressive_navigation_blur", !DevicePerformance.isLowEnd)
@@ -275,6 +297,77 @@ enum class SettingsScreenStyle(
   ),
 }
 
+enum class SurfaceBorderStyle(
+  @StringRes val titleRes: Int,
+  @StringRes val summaryRes: Int,
+  val alphaScale: Float,
+) {
+  Crisp(
+    R.string.pref_border_style_crisp_title,
+    R.string.pref_border_style_crisp_summary,
+    alphaScale = 1f,
+  ),
+  SoftFaded(
+    R.string.pref_border_style_soft_title,
+    R.string.pref_border_style_soft_summary,
+    alphaScale = 0.25f,
+  ),
+  Borderless(
+    R.string.pref_border_style_borderless_title,
+    R.string.pref_border_style_borderless_summary,
+    alphaScale = 0f,
+  ),
+}
+
+enum class SubCategoryBarStyle(
+  @StringRes val titleRes: Int,
+  @StringRes val summaryRes: Int,
+) {
+  ExpandingIcons(
+    R.string.pref_sub_category_style_expanding_title,
+    R.string.pref_sub_category_style_expanding_summary,
+  ),
+  SlimChips(
+    R.string.pref_sub_category_style_slim_title,
+    R.string.pref_sub_category_style_slim_summary,
+  ),
+  SoftTonalPills(
+    R.string.pref_sub_category_style_tonal_title,
+    R.string.pref_sub_category_style_tonal_summary,
+  ),
+}
+
+enum class DailyWallpaperSource(@StringRes val titleRes: Int) {
+  Off(R.string.pref_daily_wallpaper_off),
+  BingDaily(R.string.pref_daily_wallpaper_bing),
+  PicsumRandom(R.string.pref_daily_wallpaper_picsum),
+}
+
+enum class DailyWallpaperCategory(@StringRes val titleRes: Int, val query: String) {
+  All(R.string.pref_daily_wallpaper_cat_all, ""),
+  Amoled(R.string.pref_daily_wallpaper_cat_amoled, "dark+minimal"),
+  Nature(R.string.pref_daily_wallpaper_cat_nature, "nature"),
+  Minimal(R.string.pref_daily_wallpaper_cat_minimal, "minimal"),
+  Space(R.string.pref_daily_wallpaper_cat_space, "space"),
+  Anime(R.string.pref_daily_wallpaper_cat_anime, "anime+scenery"),
+}
+
+enum class SurfaceInterfaceStyle(@StringRes val titleRes: Int, @StringRes val summaryRes: Int) {
+  LiquidGlass(R.string.pref_surface_style_liquid_title, R.string.pref_surface_style_liquid_summary),
+  AmoledMatte(R.string.pref_surface_style_matte_title, R.string.pref_surface_style_matte_summary),
+  MaterialExpressive(R.string.pref_surface_style_m3_title, R.string.pref_surface_style_m3_summary),
+  FrostedSatin(R.string.pref_surface_style_satin_title, R.string.pref_surface_style_satin_summary),
+  MinimalOutline(R.string.pref_surface_style_mono_title, R.string.pref_surface_style_mono_summary);
+
+  /** Optical lens refraction + specular rim (strictly Liquid Glass only). */
+  val usesLiquidGlass: Boolean
+    get() = this == LiquidGlass
+
+  /** Any blur-backed style (optical Liquid Glass OR calm uniform Haze Frosted Satin). */
+  val usesBlurBackdrop: Boolean
+    get() = this == LiquidGlass || this == FrostedSatin
+}
+
 enum class SeekbarPlacement {
   AboveButtons,
   BelowButtons,
@@ -293,6 +386,16 @@ fun MultiChoiceSegmentedButton(
   onClick: (Int, Offset) -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val interfaceStyle = rememberSurfaceInterfaceStyle()
+  val borderScale = rememberSurfaceBorderScale()
+  val isDark = rememberSurfaceIsDark()
+  val wallpaperActive = LocalAppWallpaperActive.current
+  val unselectedBg = interfaceStyle.styledSolidBackground(
+    isDark = isDark,
+    fallbackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+    wallpaperActive = wallpaperActive,
+  )
+  val unselectedBorder = interfaceStyle.styledBorderStroke(isDark, borderScale)
   val initialFocusRequester =
     rememberTvInitialFocusRequester(
       enabled = choices.isNotEmpty(),
@@ -307,10 +410,12 @@ fun MultiChoiceSegmentedButton(
     horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
   ) {
     choices.forEachIndexed { index, choice ->
+      val isChecked = selectedIndices.contains(index)
       var buttonCenter by remember(choice) { mutableStateOf(Offset.Zero) }
       ToggleButton(
-        checked = selectedIndices.contains(index),
+        checked = isChecked,
         onCheckedChange = { onClick(index, buttonCenter) },
+        border = if (!isChecked) unselectedBorder else null,
         modifier =
           Modifier
             .weight(1f)
@@ -328,8 +433,8 @@ fun MultiChoiceSegmentedButton(
           ToggleButtonDefaults.colors(
             checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
             checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-            contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+            containerColor = unselectedBg,
+            contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isChecked) 1f else 0.78f),
           ),
         shapes =
           when (index) {

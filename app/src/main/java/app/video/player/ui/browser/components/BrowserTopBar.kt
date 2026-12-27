@@ -12,18 +12,30 @@ package app.video.player.ui.browser.components
 import android.os.Build
 import app.video.player.ui.components.AppToast as Toast
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -38,10 +50,18 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.layout.ContentScale
+import app.video.player.preferences.SubCategoryBarStyle
+import app.video.player.preferences.SurfaceInterfaceStyle
+import app.video.player.ui.liquidglass.rememberSurfaceBorderScale
+import app.video.player.ui.liquidglass.rememberSurfaceInterfaceStyle
+import app.video.player.ui.liquidglass.rememberSurfaceIsDark
+import app.video.player.ui.liquidglass.styledBorderStroke
+import app.video.player.ui.liquidglass.styledSolidBackground
 import app.video.player.ui.browser.profile.rememberProfileAvatar
 import app.video.player.presentation.components.AppDropdownMenu as DropdownMenu
 import app.video.player.presentation.components.AppDropdownMenuItem as DropdownMenuItem
@@ -82,6 +102,9 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -242,6 +265,7 @@ fun BrowserTopBar(
   showBetaBadge: Boolean = false,
   customTitle: (@Composable () -> Unit)? = null,
   subCategoryContent: (@Composable () -> Unit)? = null,
+  subCategoryVisible: Boolean = true,
 ) {
   val reducedMotion = AppMotion.shouldReduceMotion()
   val haptics = rememberAppHaptics()
@@ -316,6 +340,7 @@ fun BrowserTopBar(
         showBetaBadge = showBetaBadge,
         customTitle = customTitle,
         subCategoryContent = subCategoryContent,
+        subCategoryVisible = subCategoryVisible,
       )
     }
   }
@@ -350,13 +375,14 @@ fun ProvideBrowserTopBarBackdrop(
   content: @Composable (sourceModifier: Modifier) -> Unit,
 ) {
   val glassActive = liquidGlassActive()
+  val satinActive = app.video.player.ui.liquidglass.frostedSatinActive()
   val hazeState = rememberHazeState()
-  val liquidBackdrop = rememberLiquidGlassBackdrop().takeIf { glassActive }
+  val liquidBackdrop = rememberLiquidGlassBackdrop().takeIf { glassActive || satinActive }
   val sourceModifier =
     Modifier
       .captureLiquidGlassBackdrop(liquidBackdrop)
       .then(
-        if (!glassActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (!glassActive && !satinActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
           Modifier.hazeSource(hazeState)
         } else {
           Modifier
@@ -390,26 +416,29 @@ internal fun Modifier.fullDockedTopBarSurface(
   val kyantBackdrop = LocalBrowserTopBarKyantBackdrop.current
   val sceneBackdrop = rememberSceneGlassBackdrop(kyantBackdrop)
   val glassSettings = rememberLiquidGlassSettings()
-  val reducedMotion = AppMotion.shouldReduceMotion()
-  val preferences = koinInject<AppearancePreferences>()
-  val darkMode by preferences.darkMode.collectAsState()
-  val darkTheme = isSystemInDarkTheme()
-  val isDark = when (darkMode) {
-    DarkMode.System -> darkTheme
-    DarkMode.Dark -> true
-    DarkMode.Light -> false
-  }
+  val interfaceStyle = rememberSurfaceInterfaceStyle()
+  val borderScale = rememberSurfaceBorderScale()
+  val isSatin = interfaceStyle == SurfaceInterfaceStyle.FrostedSatin
+  val usesBlur = interfaceStyle.usesBlurBackdrop
+  val reducedMotion = AppMotion.shouldReduceMotion() || isSatin
+  val isDark = rememberSurfaceIsDark()
   val isAmoledBlack = MaterialTheme.colorScheme.background == Color.Black
+  val preferences = koinInject<AppearancePreferences>()
   val navGlowPref by preferences.navigationBarGlow.collectAsState()
   val primaryColor = MaterialTheme.colorScheme.primary
 
   val canRealBlur =
-    (glassActive && sceneBackdrop != null) ||
-      (!glassActive && hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+    usesBlur && ((glassActive && sceneBackdrop != null) ||
+      (!glassActive && hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S))
 
   // Translucent frosted glass tint so scrolling content visibly blurs through the top bar,
   // even over custom wallpapers and AMOLED pure-black mode (matching the bottom FullDocked bar).
   val frostedTint = when {
+    !usesBlur -> interfaceStyle.styledSolidBackground(isDark, MaterialTheme.colorScheme.surfaceContainer, wallpaperActive)
+    isSatin ->
+      MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+        alpha = if (wallpaperActive) 0.50f else if (isDark) 0.68f else 0.80f,
+      )
     wallpaperActive -> Color.Black.copy(alpha = if (canRealBlur) 0.24f else 0.42f)
     isAmoledBlack -> Color(0xFF14171E).copy(alpha = if (canRealBlur) 0.52f else 0.84f)
     isDark -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealBlur) 0.56f else 0.86f)
@@ -417,34 +446,40 @@ internal fun Modifier.fullDockedTopBarSurface(
   }
   val blurFallbackBg = when {
     wallpaperActive -> Color.Transparent
-    isDark -> Color(0xFF0D0F14).copy(alpha = 0.68f)
-    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f)
+    isDark -> Color(0xFF0D0F14).copy(alpha = if (isSatin) 0.80f else 0.68f)
+    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (isSatin) 0.86f else 0.78f)
   }
   val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
-  val blurStyle = remember(blurFallbackBg, isTablet) {
+  val blurStyle = remember(blurFallbackBg, isTablet, isSatin) {
     HazeBlurStyle {
-      blurRadius(if (isTablet) 16.dp else 28.dp)
+      blurRadius(if (isSatin) 26.dp else if (isTablet) 16.dp else 28.dp)
       backgroundColor(blurFallbackBg)
       colorEffects(listOf(HazeColorEffect.tint(Color.Transparent)))
       noiseFactor(0f)
     }
   }
+  val styledSolidBorder = interfaceStyle.styledBorderStroke(isDark, borderScale)
 
   return this
     .clip(shape)
     .then(
       when {
-        glassActive && sceneBackdrop != null -> {
+        !usesBlur -> {
+          Modifier
+            .background(frostedTint, shape)
+            .then(if (styledSolidBorder != null) Modifier.border(styledSolidBorder, shape) else Modifier)
+        }
+        (glassActive || isSatin) && sceneBackdrop != null -> {
           Modifier.drawBackdrop(
             backdrop = sceneBackdrop,
             shape = { shape },
             effects = {
               liquidGlassEffects(
                 glassSettings,
-                blurRadius = 14.dp.toPx(),
+                blurRadius = if (isSatin) 26.dp.toPx() else 14.dp.toPx(),
                 refractionHeight = 16.dp.toPx(),
                 refractionAmount = 20.dp.toPx(),
-                vibrant = true,
+                vibrant = !isSatin,
                 refractionEnabled = !reducedMotion,
               )
             },
@@ -542,22 +577,24 @@ internal fun Modifier.subCategoryGlassSurface(
   val kyantBackdrop = LocalBrowserTopBarKyantBackdrop.current
   val sceneBackdrop = rememberSceneGlassBackdrop(kyantBackdrop)
   val glassSettings = rememberLiquidGlassSettings()
-  val reducedMotion = AppMotion.shouldReduceMotion()
-  val preferences = koinInject<AppearancePreferences>()
-  val darkMode by preferences.darkMode.collectAsState()
-  val darkTheme = isSystemInDarkTheme()
-  val isDark = when (darkMode) {
-    DarkMode.System -> darkTheme
-    DarkMode.Dark -> true
-    DarkMode.Light -> false
-  }
+  val interfaceStyle = rememberSurfaceInterfaceStyle()
+  val borderScale = rememberSurfaceBorderScale()
+  val isSatin = interfaceStyle == SurfaceInterfaceStyle.FrostedSatin
+  val usesBlur = interfaceStyle.usesBlurBackdrop
+  val reducedMotion = AppMotion.shouldReduceMotion() || isSatin
+  val isDark = rememberSurfaceIsDark()
   val isAmoledBlack = MaterialTheme.colorScheme.background == Color.Black
 
   val canRealBlur =
-    (glassActive && sceneBackdrop != null) ||
-      (!glassActive && hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+    usesBlur && ((glassActive && sceneBackdrop != null) ||
+      (!glassActive && hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S))
 
   val frostedTint = when {
+    !usesBlur -> interfaceStyle.styledSolidBackground(isDark, MaterialTheme.colorScheme.surfaceContainer, wallpaperActive)
+    isSatin ->
+      MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+        alpha = if (wallpaperActive) 0.50f else if (isDark) 0.68f else 0.80f,
+      )
     wallpaperActive -> Color.Black.copy(alpha = if (canRealBlur) 0.24f else 0.42f)
     isAmoledBlack -> Color(0xFF14171E).copy(alpha = if (canRealBlur) 0.50f else 0.84f)
     isDark -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealBlur) 0.52f else 0.86f)
@@ -565,18 +602,19 @@ internal fun Modifier.subCategoryGlassSurface(
   }
   val blurFallbackBg = when {
     wallpaperActive -> Color.Transparent
-    isDark -> Color(0xFF0D0F14).copy(alpha = 0.64f)
-    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.76f)
+    isDark -> Color(0xFF0D0F14).copy(alpha = if (isSatin) 0.80f else 0.64f)
+    else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (isSatin) 0.86f else 0.76f)
   }
   val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
-  val blurStyle = remember(blurFallbackBg, isTablet) {
+  val blurStyle = remember(blurFallbackBg, isTablet, isSatin) {
     HazeBlurStyle {
-      blurRadius(if (isTablet) 16.dp else 26.dp)
+      blurRadius(if (isSatin) 26.dp else if (isTablet) 16.dp else 26.dp)
       backgroundColor(blurFallbackBg)
       colorEffects(listOf(HazeColorEffect.tint(Color.Transparent)))
       noiseFactor(0f)
     }
   }
+  val styledSolidBorder = interfaceStyle.styledBorderStroke(isDark, borderScale)
   val hairlineColor =
     if (isDark || wallpaperActive) {
       Color.White.copy(alpha = 0.14f)
@@ -586,35 +624,41 @@ internal fun Modifier.subCategoryGlassSurface(
   val glassShape = remember { Capsule() }
 
   return when {
-    glassActive && sceneBackdrop != null -> {
+    !usesBlur -> {
+      this
+        .clip(shape)
+        .background(frostedTint, shape)
+        .then(if (styledSolidBorder != null) Modifier.border(styledSolidBorder, shape) else Modifier)
+    }
+    (glassActive || isSatin) && sceneBackdrop != null -> {
       this.drawBackdrop(
         backdrop = sceneBackdrop,
         shape = { glassShape },
         effects = {
           liquidGlassEffects(
             glassSettings,
-            blurRadius = 12.dp.toPx(),
+            blurRadius = if (isSatin) 26.dp.toPx() else 12.dp.toPx(),
             refractionHeight = 14.dp.toPx(),
             refractionAmount = 20.dp.toPx(),
-            vibrant = true,
+            vibrant = !isSatin,
             refractionEnabled = !reducedMotion,
           )
         },
         highlight = {
           glassSettings.highlight(
-            Highlight.Ambient.copy(alpha = if (reducedMotion) 0.28f else 0.52f),
+            Highlight.Ambient.copy(alpha = if (isSatin) 0.08f else if (reducedMotion) 0.28f else 0.52f),
           )
         },
         shadow = {
           Shadow(
-            radius = 8.dp,
-            color = Color.Black.copy(alpha = 0.16f),
+            radius = if (isSatin) 2.dp else 8.dp,
+            color = Color.Black.copy(alpha = if (isSatin) 0.06f else 0.16f),
           )
         },
         innerShadow = {
           InnerShadow(
             radius = 2.dp,
-            color = Color.White.copy(alpha = 0.14f),
+            color = Color.White.copy(alpha = if (isSatin) 0.0f else 0.14f),
           )
         },
         onDrawSurface = {
@@ -669,6 +713,7 @@ private fun NormalTopBar(
   showBetaBadge: Boolean = false,
   customTitle: (@Composable () -> Unit)? = null,
   subCategoryContent: (@Composable () -> Unit)? = null,
+  subCategoryVisible: Boolean = true,
 ) {
   val preferences = koinInject<AppearancePreferences>()
   val isMainTabPage = app.video.player.ui.browser.LocalIsMainTabPage.current
@@ -931,21 +976,311 @@ private fun NormalTopBar(
   }
 
   if (subCategoryContent != null) {
+    val reducedMotion = AppMotion.shouldReduceMotion()
     Column(
       modifier = modifier.fillMaxWidth(),
     ) {
       topBarContent(Modifier.fullDockedTopBarSurface())
-      Spacer(modifier = Modifier.height(8.dp))
-      Box(
-        modifier = Modifier
-          .padding(horizontal = 12.dp)
-          .subCategoryGlassSurface(),
+      AnimatedVisibility(
+        visible = subCategoryVisible,
+        enter = if (reducedMotion) {
+          fadeIn(tween(0))
+        } else {
+          fadeIn(tween(180)) +
+            expandVertically(tween(220), expandFrom = Alignment.Top) +
+            slideInVertically(tween(220)) { -it / 2 }
+        },
+        exit = if (reducedMotion) {
+          fadeOut(tween(0))
+        } else {
+          fadeOut(tween(140)) +
+            shrinkVertically(tween(190), shrinkTowards = Alignment.Top) +
+            slideOutVertically(tween(190)) { -it / 2 }
+        },
       ) {
-        subCategoryContent()
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          // Dynamic fit-to-content pill dock wired directly to SurfaceInterfaceStyle
+          // (Liquid Glass optical blur, Frosted Satin calm blur, AMOLED Matte, M3 Expressive, Minimal Outline).
+          Box(
+            modifier = Modifier
+              .wrapContentWidth()
+              .animateContentSize(
+                animationSpec = if (reducedMotion) {
+                  tween(0)
+                } else {
+                  spring(
+                    dampingRatio = 0.78f,
+                    stiffness = Spring.StiffnessMediumLow,
+                  )
+                },
+              )
+              .subCategoryGlassSurface(CircleShape),
+            contentAlignment = Alignment.Center,
+          ) {
+            Box(
+              modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              subCategoryContent()
+            }
+          }
+        }
       }
     }
   } else {
     topBarContent(modifier.fullDockedTopBarSurface())
+  }
+}
+
+class SubCategoryAutoHideState internal constructor() {
+  var visible by mutableStateOf(true)
+    private set
+
+  private var accumulatedDelta = 0f
+  private val toggleThresholdPx = 28f
+
+  fun show() {
+    accumulatedDelta = 0f
+    visible = true
+  }
+
+  val nestedScrollConnection: NestedScrollConnection =
+    object : NestedScrollConnection {
+      override fun onPostScroll(
+        consumed: Offset,
+        available: Offset,
+        source: NestedScrollSource,
+      ): Offset {
+        val dy = consumed.y
+        when {
+          dy < -1f -> {
+            accumulatedDelta = if (accumulatedDelta < 0f) accumulatedDelta + dy else dy
+            if (accumulatedDelta <= -toggleThresholdPx) {
+              visible = false
+              accumulatedDelta = 0f
+            }
+          }
+          dy > 1f -> {
+            accumulatedDelta = if (accumulatedDelta > 0f) accumulatedDelta + dy else dy
+            if (accumulatedDelta >= toggleThresholdPx) {
+              visible = true
+              accumulatedDelta = 0f
+            }
+          }
+        }
+        return Offset.Zero
+      }
+    }
+}
+
+@Composable
+fun rememberSubCategoryAutoHideState(): SubCategoryAutoHideState =
+  remember { SubCategoryAutoHideState() }
+
+/**
+ * Compact shared sub-category chip used exclusively by the Music, Movies/Videos, and YouTube
+ * top bar sub-category strips. Style follows [AppearancePreferences.subCategoryBarStyle].
+ */
+@Composable
+fun SubCategoryTabChip(
+  label: String,
+  icon: app.video.player.ui.icons.AppIcon,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val appearancePreferences = koinInject<AppearancePreferences>()
+  val style by appearancePreferences.subCategoryBarStyle.collectAsState()
+  val surfaceStyle = rememberSurfaceInterfaceStyle()
+  val isDark = rememberSurfaceIsDark()
+  val borderScale = rememberSurfaceBorderScale()
+  val primary = MaterialTheme.colorScheme.primary
+  val onPrimary = MaterialTheme.colorScheme.onPrimary
+  val onSurface = MaterialTheme.colorScheme.onSurface
+  val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+  val reduceMotion = AppMotion.shouldReduceMotion()
+  val chipScale by animateFloatAsState(
+    targetValue = if (selected) 1.03f else 0.97f,
+    animationSpec = if (reduceMotion) {
+      tween(0)
+    } else {
+      spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow)
+    },
+    label = "sub_cat_chip_scale",
+  )
+
+  val unselectedChipBg = when (surfaceStyle) {
+    SurfaceInterfaceStyle.MinimalOutline -> if (isDark) Color(0xFF060608) else Color(0xFFFFFFFF)
+    SurfaceInterfaceStyle.AmoledMatte -> if (isDark) Color(0xFF1D1F24) else Color(0xFFDFE2E7)
+    SurfaceInterfaceStyle.MaterialExpressive -> MaterialTheme.colorScheme.surfaceContainerHighest
+    SurfaceInterfaceStyle.FrostedSatin -> onSurface.copy(alpha = 0.09f)
+    SurfaceInterfaceStyle.LiquidGlass -> onSurface.copy(alpha = 0.065f)
+  }
+  val chipBorder: BorderStroke? = when (surfaceStyle) {
+    SurfaceInterfaceStyle.MinimalOutline ->
+      BorderStroke(
+        width = 0.9.dp,
+        color = if (selected) primary.copy(alpha = 0.65f) else (if (isDark) Color.White else Color.Black).copy(alpha = 0.22f),
+      )
+    SurfaceInterfaceStyle.AmoledMatte ->
+      if (borderScale > 0f && !selected) {
+        BorderStroke(0.6.dp, (if (isDark) Color.White else Color.Black).copy(alpha = 0.08f * borderScale))
+      } else null
+    SurfaceInterfaceStyle.FrostedSatin ->
+      if (borderScale > 0f && !selected) {
+        BorderStroke(0.6.dp, (if (isDark) Color.White else Color.Black).copy(alpha = 0.10f * borderScale))
+      } else null
+    SurfaceInterfaceStyle.MaterialExpressive, SurfaceInterfaceStyle.LiquidGlass -> null
+  }
+  val tonalSelectedBg = when (surfaceStyle) {
+    SurfaceInterfaceStyle.MinimalOutline -> androidx.compose.ui.graphics.lerp(if (isDark) Color(0xFF060608) else Color.White, primary, 0.18f)
+    SurfaceInterfaceStyle.AmoledMatte -> androidx.compose.ui.graphics.lerp(if (isDark) Color(0xFF1D1F24) else Color(0xFFDFE2E7), primary, 0.26f)
+    SurfaceInterfaceStyle.MaterialExpressive -> MaterialTheme.colorScheme.primaryContainer
+    SurfaceInterfaceStyle.FrostedSatin -> primary.copy(alpha = 0.26f)
+    SurfaceInterfaceStyle.LiquidGlass -> primary.copy(alpha = 0.20f)
+  }
+  val tonalSelectedFg = if (surfaceStyle == SurfaceInterfaceStyle.MaterialExpressive) {
+    MaterialTheme.colorScheme.onPrimaryContainer
+  } else {
+    primary
+  }
+
+  when (style) {
+    SubCategoryBarStyle.ExpandingIcons -> {
+      val bg by animateColorAsState(
+        targetValue = if (selected) primary else unselectedChipBg,
+        animationSpec = AppMotion.Effect.Color,
+        label = "sub_cat_exp_bg",
+      )
+      val fg by animateColorAsState(
+        targetValue = if (selected) onPrimary else onSurfaceVariant,
+        animationSpec = AppMotion.Effect.Color,
+        label = "sub_cat_exp_fg",
+      )
+      Row(
+        modifier = modifier
+          .graphicsLayer {
+            scaleX = chipScale
+            scaleY = chipScale
+          }
+          .height(34.dp)
+          .widthIn(min = 36.dp)
+          .clip(CircleShape)
+          .background(bg)
+          .then(if (chipBorder != null) Modifier.border(chipBorder, CircleShape) else Modifier)
+          .clickable(onClick = onClick)
+          .padding(horizontal = if (selected) 13.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+      ) {
+        app.video.player.ui.icons.Icon(
+          imageVector = icon,
+          contentDescription = label,
+          tint = fg,
+          modifier = Modifier.size(16.dp),
+        )
+        AnimatedVisibility(
+          visible = selected,
+          enter = fadeIn(tween(150)) + expandHorizontally(tween(200)),
+          exit = fadeOut(tween(120)) + shrinkHorizontally(tween(180)),
+        ) {
+          Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = fg,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(start = 6.dp),
+          )
+        }
+      }
+    }
+
+    SubCategoryBarStyle.SlimChips -> {
+      val shape = RoundedCornerShape(9.dp)
+      val bg by animateColorAsState(
+        targetValue = if (selected) primary else unselectedChipBg,
+        animationSpec = AppMotion.Effect.Color,
+        label = "sub_cat_slim_bg",
+      )
+      val fg by animateColorAsState(
+        targetValue = if (selected) onPrimary else onSurface.copy(alpha = 0.84f),
+        animationSpec = AppMotion.Effect.Color,
+        label = "sub_cat_slim_fg",
+      )
+      Box(
+        modifier = modifier
+          .graphicsLayer {
+            scaleX = chipScale
+            scaleY = chipScale
+          }
+          .height(30.dp)
+          .clip(shape)
+          .background(bg)
+          .then(if (chipBorder != null) Modifier.border(chipBorder, shape) else Modifier)
+          .clickable(onClick = onClick)
+          .padding(horizontal = 13.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = label,
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Bold,
+          color = fg,
+          maxLines = 1,
+          softWrap = false,
+        )
+      }
+    }
+
+    SubCategoryBarStyle.SoftTonalPills -> {
+      val bg by animateColorAsState(
+        targetValue = if (selected) tonalSelectedBg else unselectedChipBg,
+        animationSpec = AppMotion.Effect.Color,
+        label = "sub_cat_tonal_bg",
+      )
+      val fg by animateColorAsState(
+        targetValue = if (selected) tonalSelectedFg else onSurfaceVariant,
+        animationSpec = AppMotion.Effect.Color,
+        label = "sub_cat_tonal_fg",
+      )
+      Row(
+        modifier = modifier
+          .graphicsLayer {
+            scaleX = chipScale
+            scaleY = chipScale
+          }
+          .height(30.dp)
+          .clip(CircleShape)
+          .background(bg)
+          .then(if (chipBorder != null) Modifier.border(chipBorder, CircleShape) else Modifier)
+          .clickable(onClick = onClick)
+          .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+      ) {
+        app.video.player.ui.icons.Icon(
+          imageVector = icon,
+          contentDescription = null,
+          tint = fg,
+          modifier = Modifier.size(14.dp),
+        )
+        Text(
+          text = label,
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Bold,
+          color = fg,
+          maxLines = 1,
+          softWrap = false,
+        )
+      }
+    }
   }
 }
 

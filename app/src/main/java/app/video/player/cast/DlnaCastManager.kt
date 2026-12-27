@@ -58,7 +58,7 @@ object DlnaCastManager {
       val wifiManager = context?.applicationContext?.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
       val multicastLock =
         runCatching {
-          wifiManager?.createMulticastLock("mpvHz-dlna-ssdp")?.apply {
+          wifiManager?.createMulticastLock("horizon-dlna-ssdp")?.apply {
             setReferenceCounted(false)
             acquire()
           }
@@ -239,7 +239,7 @@ object DlnaCastManager {
           }
 
         val escapedUri = escapeXml(streamUrl)
-        val escapedTitle = escapeXml(title.ifBlank { "mpvHz Player" })
+        val escapedTitle = escapeXml(title.ifBlank { "Horizon Player" })
         val didl =
           escapeXml(
             "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" " +

@@ -73,6 +73,13 @@
 
 ---
 
+## 🚀 v1.6.0 Highlights
+
+- **🌐 Streaming Browser & uBlock-Style Ad Blocker:** Persistent mini-browser, WebView media sniffer, HLS/yt-dlp quality pickers, in-player quality switching, and external download receiver.
+- **⬇️ Concurrent 1–32 Part Downloader & MKV Muxer:** Queue concurrency slider, speed limit, Wi-Fi only mode, auto-retry, Pause/Resume all, lossless pure-Kotlin MKV muxer, and optional **Media Extractor Plugin** (`plugin-mediaplugin`).
+- **🎧 Universal USB DAC Volume & YouTube Music Hero Deck:** Universal DAC volume control, FLAC seek resume, Hero Deck, 2×3 Bento grid, and inline Moods picker.
+- **🎨 Surface Styles, Wallpapers & Search:** Segregated **Liquid Glass** / **Frosted Satin** styles, daily online wallpapers (Wallhaven/Bing/Picsum), dismissible greeting/festival banner, **Settings Search**, and **Auto-Clean Cache**.
+
 ## ✨ Feature Matrix
 
 - **🎧 Bit-Perfect USB DAC & Signal Path:**

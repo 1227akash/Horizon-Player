@@ -2,6 +2,43 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
+## 1.6.0
+
+### 🌐 uBlock-Style Ad Blocker, Mini-Browser & Queue Controls
+- **Browser Ad & Betting Blocker + Persistent Mini-Browser:** Added a built-in uBlock-style ad/betting blocker (`BrowserAdBlocker`), persistent mini-browser, HLS/yt-dlp quality pickers, in-player quality switching, non-video open chooser, and cookies/header forwarding.
+- **Advanced Queue & HTTP 412 Fix:** Added concurrent multi-task queue slider, speed limit, Wi-Fi only mode, auto-retry, Pause/Resume all, failed download delete, instant non-resumable pause, and real video page URL forwarding to prevent yt-dlp HTTP 412 errors.
+
+### ⬇️ Downloads, Social Links & Companion Plugin
+- **Streaming & Downloads Tabs + 1–32 Part Downloader:** Split **Online Streaming** into dedicated **Streaming** and **Downloads** tabs with a true parallel **1–32 part** HTTP `Range` downloader (default adjustable in the new **Downloader** settings screen) and live pause/resume/retry progress.
+- **Social Video Resolver & WebView Sniffer:** Added built-in support for resolving public **Pinterest**, **Instagram**, **Facebook**, **TikTok**, **X/Twitter**, and **Reddit** video links, plus an **In-App WebView Sniffer** for discovering playable/downloadable streams directly from web pages.
+- **Auto-Muxing & Lossless MKV Muxer:** Added automatic DASH audio/video muxing for **Instagram** / **Facebook** downloads, **YouTube HLS** audio muxing, and a pure-Kotlin lossless **MKV muxer** (`SimpleMkvMuxer`) for VP9/AV1 + AAC streams.
+- **Companion Media Extractor Plugin:** Added IPC support, pairing (including debug keystore signing), install/toggle/uninstall controls (`REQUEST_DELETE_PACKAGES`), settings UI, and CI workflow for the optional companion media extractor plugin (`plugin-mediaplugin`).
+- **Download Share & Link Fixes:** Fixed Telegram/social link downloads, sniffer URL handling, and `FileProvider` authority matching for sharing completed downloads.
+
+### 🎧 Audio Player, USB DAC & Media Format Badges
+- **Portrait Audio Player Redesign:** Added a full edge-to-edge portrait poster layout, expressive circular/pill playback buttons, segmented mode bar, compact morphing Play/Pause control, 5-second auto-hiding header, aligned title/lyrics/favorite/queue row, optical blur glass button surfaces, and removed the duplicate Car Mode button.
+- **Universal DAC Volume & USB Fixes:** Added universal USB DAC volume control, prevented silence during USB DAC handoffs, kept toggle position synced, cleared Bit-Perfect notification immediately on unplug, used a high-importance prompt channel for Accept/Refuse prompts, and fixed FLAC seek resume, DAC popup/auto-off, and the Song Details sheet.
+- **Updated Media Format SVG Badges:** Added new light/dark SVG format logos for modern codecs, HDR/bit-depth tags, audio standards (`Dolby AC-4`, `DTS-HD MA`, `MPEG-H`, `MQA`), channel layouts (`1.0` through `9.1.6`), and resolutions (`144p` to `8K`).
+
+### 📺 YouTube & YouTube Music
+- **Hero Deck, 2×3 Bento Grid & Inline Moods Pill:** Redesigned **YouTube Music** with a swipeable **Featured Hero Deck** (with dark scrim readability and capsule dots), **2×3 quick-tap Bento grid**, and replaced the cluttered mood chip strip with an inline **`[ Moods ▾ ]` / `[ Mood | ✕ ]`** split pill opening a 2-column gradient bottom sheet (plus Back-gesture reset).
+- **Floating Video Mini Player & Feed Redesign:** Added a YouTube-only swipe-down floating corner video mini player with non-overlapping Play/Close controls, redesigned feed cards with readable dark-backed metadata bars on wallpapers, defaulted Subscriptions to **Card** view, added YouTube quality picker/controls, and unified component naming (`YouTubeGlassComponents`).
+- **YouTube Sub-Tab Swipe Fixes:** Fixed the high-DPI threshold bug where normal swipes could not trigger category changes, added smooth `NoBouncy` spring settle, trapped inner carousel `onPostScroll`/`onPostFling` so **YouTube Music** never teleports to **Online Streaming**, and respected **Swipe between inner tabs**.
+
+### 🎨 Surface Interface Styles, Readability & Daily Wallpapers
+- **Five System-Wide Surface Styles:** Added **Surface interface style** directly on the main **Settings** page (`Liquid Glass`, `Frosted Satin`, `AMOLED Matte`, `M3 Expressive`, `Minimal Outline`), segregated **Frosted Satin** (calm uniform `26dp` blur, no refraction/gloss) from **Liquid Glass**, auto-synced the Liquid Glass toggle, and applied `O(1)` root `CompositionLocal`s app-wide including sub-category docks, dialogs, settings cards, and **Audio Mini Player** (capturing backdrop for both `Liquid Glass` and `Frosted Satin`).
+- **Unified Readable Media Cards (Option A):** Replaced floating bare text over wallpapers across **Music** (songs, albums, artists, playlists, `Jump Back In`, `Most Listened`, `Play All`), **Movies / Videos** (grid & poster cards), **Folders** (Movies & Music), **Home** section headers / `See all` pills, and **YouTube Music** carousel cards with seamless flush artwork and surface-style-aware readable footers.
+- **Daily Online Wallpapers & Cache Auto-Clean:** Added free daily online wallpapers (**Wallhaven**, **Bing**, **Picsum**) with category picker, `RGB_565` memory-efficient decoding, timestamped reload fix, and removed full-page ambient glows for pure OLED black / crisp white / wallpaper backgrounds. Moved **Auto-clean cache** (with **Last cleaned** & **Run auto-clean now**) into **Settings → Advanced**.
+- **Borders, Sub-Category Dock & Greetings:** Added **Card & button borders** (`Crisp`, `Soft faded`, `Borderless`), configurable auto-hiding **Sub-category bar style** (default **Soft tonal pills**), and dismissible **Daily Greeting & Indian Festival Wishes** banners on Home (with Appearance & Settings Search toggles).
+
+### 🧭 Navigation, Swipes & Updated Defaults
+- **Isolated Inner & Main Tab Swipes:** Converted **Movies** and **Videos** sub-tab pagers to `NavigationPager` (honoring **Swipe between inner tabs** and multi-select lock), added edge-scroll trapping on Music's `Jump Back In` carousel, and smoothed `NavigationPager` fling physics (`0.28f` threshold, `NoBouncy` spring).
+- **Updated Defaults:** Defaulted **Swipe between main tabs** to **OFF** (inner sub-tab swipes stay **ON**), **Auto-skip intro / outro** to **OFF**, and fixed the Home **Movies / Videos → See all** tab fallback.
+
+### ⚡ Performance, Always-Cool Thermal & Stability
+- **Universal Cool Thermal Fixes:** Disabled `Liquid Glass` blur and `TextureView` inside the player when **Always-Cool Thermal Mode** is active (preserving zero-copy `SurfaceView` + OpenGL `mediacodec`), skipped debanding override and `boostSdrToHdr`, and surfaced clear thermal status notices when picking glass/satin styles.
+- **CPU & Responsiveness Fixes:** Stopped background log polling CPU spikes, optimized animations across screens with `lowEnd` and `reduceMotion` checks, and capped `RemoteImage` / wallpaper decode dimensions.
+
 ## 1.5.9
 
 ### 🎧 USB DAC & Audio Fixes
@@ -24,7 +61,7 @@ These notes are written in plain English and focus on what changed for real use.
 - **Performance, Animations & Cleanup:** Offloaded DAC/hardware route probing (`PlaybackFormatBadgeRow`) to `Dispatchers.IO`, removed `runBlocking` in `SongPlayCountTracker`, added `AnimatedContent` / `animateContentSize` to `PlaybackMediaInfoSheet` and `PlaybackFormatBadgeRow`, resolved Kotlin compilation warnings, and completely removed Motion Smoothing and Per-Folder Playback Rules.
 
 ### 📺 YouTube
-- **Members-Only Video Badge:** Added `Members only` badge detection (`metadataBadgeRenderer`, `thumbnailBadgeViewModel`, and `lockupMetadataViewModel` `metadataRows` `badgeViewModel`) and `MeeTubeMembersOnlyBadge` tags across YouTube cards, rows, and detail sheets.
+- **Members-Only Video Badge:** Added `Members only` badge detection (`metadataBadgeRenderer`, `thumbnailBadgeViewModel`, and `lockupMetadataViewModel` `metadataRows` `badgeViewModel`) and `YouTubeMembersOnlyBadge` tags across YouTube cards, rows, and detail sheets.
 
 ## 1.5.7
 
@@ -110,7 +147,7 @@ These notes are written in plain English and focus on what changed for real use.
 - **Liquid Glass MiniPlayer, Tablet Controls & Compact Channels:** Updated the floating `MiniPlayer` bar to match the floating navigation bar's width, reduced mobile vertical gap, and Liquid Glass refraction/rim, fixed landscape/tablet side-by-side placement without navbar overlap, added a frosted tablet transport pill (`Previous` / progress-ring `Play/Pause` / `Next` + `Close`), compacted the Subscriptions channel pills, and simplified **Playlist** / **Download** headers.
 
 ### 📺 YouTube Chapters, Downloads & Subscriptions
-- **YouTube Chapters & Watch Sheet Upgrades:** Added visual YouTube **Chapters** support in Watch Details (`MeeTubeChaptersCard`) and the player Chapters sheet with direct chapter jump-to-play, plus full chapter hydration during playback handoff.
+- **YouTube Chapters & Watch Sheet Upgrades:** Added visual YouTube **Chapters** support in Watch Details (`YouTubeChaptersCard`) and the player Chapters sheet with direct chapter jump-to-play, plus full chapter hydration during playback handoff.
 - **Per-Page View Modes & Redesigned Vaults:** Made **Grid**, **List**, and **Card** layout modes independent per YouTube category (**Subscriptions**, **Playlist**, **Saved**, **History**, **Download**), redesigned **Playlist Vault** and **Offline Downloads**, added **Card** mode for Playlists, and restored the **Play next** (`+`) queue action on YouTube Music rows.
 - **Download Resolution Picker & Pause/Resume:** Added a direct quality/resolution picker popup when tapping the download button on video cards, plus **Pause / Resume** controls for active YouTube downloads.
 - **Sticky Subscriptions Strip & Clear Subscriptions:** Fixed the Subscriptions channel bar jumping back to `All` when filtering a channel (keeping it mounted during loading/errors alongside a one-tap **All** pill), and added a **Clear Subscriptions** button with confirmation inside **YouTube Options**.
@@ -151,7 +188,7 @@ These notes are written in plain English and focus on what changed for real use.
 ## 1.4.2
 
 ### 📺 YouTube Watch Sheet Polish
-- **Share Button in Video Watch Sheet:** Replaced the **Ad-Free Stream** / SponsorBlock status pill in `MeeTubeWatchSheet` with a direct **Share** pill button alongside **Save**, **Playlist**, and **Download**, letting you share YouTube video links straight from the Watch Details sheet (while SponsorBlock auto-skip continues running seamlessly during playback).
+- **Share Button in Video Watch Sheet:** Replaced the **Ad-Free Stream** / SponsorBlock status pill in `YouTubeWatchSheet` with a direct **Share** pill button alongside **Save**, **Playlist**, and **Download**, letting you share YouTube video links straight from the Watch Details sheet (while SponsorBlock auto-skip continues running seamlessly during playback).
 
 ## 1.4.1
 
@@ -166,7 +203,7 @@ These notes are written in plain English and focus on what changed for real use.
 
 ### ⚡ Faster Stream Loading & Smooth Animations
 - **Faster Ad-Free Stream Resolution:** Eliminated duplicate `/next` metadata requests, pre-warmed `visitorData` (and reused it across InnerTube responses), and decoupled **SponsorBlock**, descriptions, related videos, and caption fallbacks so **Play** and quality chips appear much sooner.
-- **Smooth Track & Sheet Transitions:** Added smooth Next/Previous track transitions across the Audio Player, Video Player (both portrait and landscape title pills), and `MiniPlayer` (artwork crossfades + sliding titles), plus crisp transitions across the **YouTube** tab, **YouTube Music** hub navigation, `MeeTubeWatchSheet`, and floating `MiniPlayer` badges.
+- **Smooth Track & Sheet Transitions:** Added smooth Next/Previous track transitions across the Audio Player, Video Player (both portrait and landscape title pills), and `MiniPlayer` (artwork crossfades + sliding titles), plus crisp transitions across the **YouTube** tab, **YouTube Music** hub navigation, `YouTubeWatchSheet`, and floating `MiniPlayer` badges.
 
 ### 🔄 Playback, Navigation & Reliability
 - **YouTube Playlist & Audio Handoff Fixes:** Fixed playlist music playback transitions into the `MiniPlayer` and `InAppMusicPlayer` sheet, plus Home Audio & Recently Played card audio-mode playback.
@@ -337,7 +374,7 @@ These notes are written in plain English and focus on what changed for real use.
 
 ### 📊 MediaInfo & Format Badges
 - **Comprehensive Media Format Badges:**
-  - Integrated `mediainfo-lib` and media format SVG badges ported from mpvRx.
+  - Integrated `mediainfo-lib` and media format SVG badges for HorizonPlayer.
   - MediaInfo bottom sheet displaying detailed container, video, audio codec, and subtitle format badges.
   - Added color-coded badges to Player title pill and media cards.
 

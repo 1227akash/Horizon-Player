@@ -99,7 +99,18 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import app.video.player.preferences.AppearancePreferences
+import app.video.player.preferences.SurfaceInterfaceStyle
+import app.video.player.preferences.preference.collectAsState
+import app.video.player.ui.liquidglass.rememberSurfaceBorderScale
+import app.video.player.ui.liquidglass.rememberSurfaceInterfaceStyle
+import app.video.player.ui.liquidglass.rememberSurfaceIsDark
+import app.video.player.ui.liquidglass.styledBorderStroke
+import app.video.player.ui.liquidglass.styledSolidBackground
+import app.video.player.ui.theme.DarkMode
+import org.koin.compose.koinInject
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -148,7 +159,37 @@ private val AvatarGradients =
   )
 
 @Composable
-internal fun MeeTubeSubscriptionsStrip(
+internal fun rememberIsDarkForSurface(): Boolean = rememberSurfaceIsDark()
+
+@Composable
+internal fun Modifier.youtubeCardSurface(
+  shape: Shape,
+  alpha: Float = 0.56f,
+  accentBorder: Color? = null,
+): Modifier {
+  val style = rememberSurfaceInterfaceStyle()
+  val borderScale = rememberSurfaceBorderScale()
+  val isDark = rememberSurfaceIsDark()
+  val fallback = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = alpha)
+  val bg = style.styledSolidBackground(isDark, fallback)
+  val border = when {
+    style == SurfaceInterfaceStyle.MinimalOutline ->
+      BorderStroke(1.dp, (if (isDark) Color.White else Color.Black).copy(alpha = 0.28f))
+    style == SurfaceInterfaceStyle.MaterialExpressive -> null
+    accentBorder != null && style == SurfaceInterfaceStyle.LiquidGlass ->
+      if (borderScale > 0f) BorderStroke(0.75.dp, accentBorder.copy(alpha = 0.26f * borderScale)) else null
+    style == SurfaceInterfaceStyle.LiquidGlass ->
+      if (borderScale > 0f) BorderStroke(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f * borderScale)) else null
+    else -> style.styledBorderStroke(isDark, borderScale)
+  }
+  return this
+    .clip(shape)
+    .background(bg, shape)
+    .then(if (border != null) Modifier.border(border, shape) else Modifier)
+}
+
+@Composable
+internal fun YouTubeSubscriptionsStrip(
   subscriptions: List<YouTubeChannelSubscription>,
   channelAvatars: Map<String, String>,
   selectedChannelId: String?,
@@ -280,7 +321,7 @@ internal fun MeeTubeSubscriptionsStrip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            MeeTubeChannelAvatar(
+            YouTubeChannelAvatar(
               name = sub.name,
               channelId = sub.channelId,
               avatarUrl = channelAvatars[sub.channelId] ?: sub.avatarUrl,
@@ -327,7 +368,7 @@ internal fun MeeTubeSubscriptionsStrip(
 }
 
 @Composable
-internal fun MeeTubeChannelAvatar(
+internal fun YouTubeChannelAvatar(
   name: String,
   channelId: String,
   avatarUrl: String? = null,
@@ -378,7 +419,7 @@ private val CompactVideoCardShape = RoundedCornerShape(16.dp)
 private val RegularVideoCardShape = RoundedCornerShape(18.dp)
 
 @Composable
-internal fun MeeTubeVideoCard(
+internal fun YouTubeVideoCard(
   video: YouTubeVideoItem,
   isSaved: Boolean,
   compact: Boolean,
@@ -390,41 +431,37 @@ internal fun MeeTubeVideoCard(
   onDownloadClick: (() -> Unit)? = null,
   onAudioClick: (() -> Unit)? = null,
 ) {
-  val cardShape = if (compact) CompactVideoCardShape else RegularVideoCardShape
+  // Official YouTube-style borderless video card: edge-to-edge 16:9 poster in feed mode,
+  // clean rounded borderless poster in compact 2-col grid, no boxy container or 4-button row.
   Column(
     modifier =
       Modifier
         .fillMaxWidth()
-        .clip(cardShape)
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f))
-        .border(
-          width = 0.75.dp,
-          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-          shape = cardShape,
-        ).clickable(onClick = onClick),
+        .clickable(onClick = onClick),
   ) {
     Box(
       modifier =
         Modifier
           .fillMaxWidth()
-          .aspectRatio(16f / 9f),
+          .aspectRatio(16f / 9f)
+          .then(if (compact) Modifier.clip(RoundedCornerShape(10.dp)) else Modifier),
     ) {
       RemoteImage(
         url = video.thumbnailUrl,
         contentDescription = video.title,
         contentScale = ContentScale.Crop,
-        maxDimensionPx = 512,
+        maxDimensionPx = if (compact) 512 else 960,
         modifier = Modifier.fillMaxSize(),
       )
 
       if (video.isMembersOnly) {
-        MeeTubeMembersOnlyBadge(
+        YouTubeMembersOnlyBadge(
           modifier = Modifier.align(Alignment.TopStart).padding(if (compact) 6.dp else 8.dp),
         )
       }
 
       if (video.badgeLabel().isNotBlank()) {
-        MeeTubeDurationBadge(
+        YouTubeDurationBadge(
           durationText = video.badgeLabel(),
           isLive = video.isLive,
           isUpcoming = video.isUpcoming,
@@ -432,36 +469,72 @@ internal fun MeeTubeVideoCard(
         )
       }
 
-      MeeTubeThumbnailProgressBar(
+      YouTubeThumbnailProgressBar(
         watchProgress = watchProgress,
         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
       )
     }
 
-    Column(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = if (compact) 9.dp else 10.dp),
-      verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
-    ) {
-      Text(
-        text = video.title,
-        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
+    val wallpaperActive = app.video.player.ui.theme.LocalAppWallpaperActive.current
+    val metaModifier = if (wallpaperActive) {
+      val style = rememberSurfaceInterfaceStyle()
+      val isDark = rememberSurfaceIsDark()
+      val borderScale = rememberSurfaceBorderScale()
+      val metaBg = style.styledSolidBackground(
+        isDark = isDark,
+        fallbackColor = Color.Black.copy(alpha = 0.56f),
+        wallpaperActive = true,
       )
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+      val metaShape = if (compact) RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp) else androidx.compose.ui.graphics.RectangleShape
+      val metaBorder = when {
+        compact && style == SurfaceInterfaceStyle.MinimalOutline ->
+          BorderStroke(0.8.dp, (if (isDark) Color.White else Color.Black).copy(alpha = 0.22f))
+        style == SurfaceInterfaceStyle.MinimalOutline && borderScale > 0f ->
+          null
+        else -> null
+      }
+      Modifier
+        .fillMaxWidth()
+        .clip(metaShape)
+        .background(metaBg)
+        .then(if (metaBorder != null) Modifier.border(metaBorder, metaShape) else Modifier)
+        .padding(
+          start = if (compact) 6.dp else 12.dp,
+          end = if (compact) 2.dp else 4.dp,
+          top = if (compact) 7.dp else 10.dp,
+          bottom = if (compact) 7.dp else 10.dp,
+        )
+    } else {
+      Modifier
+        .fillMaxWidth()
+        .padding(
+          start = if (compact) 2.dp else 12.dp,
+          end = if (compact) 0.dp else 4.dp,
+          top = if (compact) 8.dp else 10.dp,
+          bottom = if (compact) 4.dp else 2.dp,
+        )
+    }
+    Row(
+      modifier = metaModifier,
+      verticalAlignment = Alignment.Top,
+      horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 11.dp),
+    ) {
+      YouTubeChannelAvatar(
+        name = video.channelName,
+        channelId = video.channelId,
+        avatarUrl = channelAvatarUrl ?: video.channelAvatarUrl,
+        size = if (compact) 26.dp else 36.dp,
+      )
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
       ) {
-        MeeTubeChannelAvatar(
-          name = video.channelName,
-          channelId = video.channelId,
-          avatarUrl = channelAvatarUrl ?: video.channelAvatarUrl,
-          size = if (compact) 20.dp else 28.dp,
+        Text(
+          text = video.title,
+          style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
         )
         val timeOrStatus = if (video.isUpcoming && video.upcomingText.isNotBlank()) video.upcomingText else video.uploadedText
         val meta =
@@ -469,123 +542,37 @@ internal fun MeeTubeVideoCard(
             .filter { it.isNotBlank() }
             .distinct()
             .joinToString(" • ")
-        Text(
-          text = meta,
-          style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-        )
+        if (meta.isNotBlank()) {
+          Text(
+            text = meta,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = if (compact) 1 else 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
-
       Box(
         modifier =
           Modifier
-            .fillMaxWidth()
-            .height(0.75.dp)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-      )
-
-      if (compact) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          if (onDownloadClick != null) {
-            MeeTubeCardActionPill(
-              icon = Icons.RoundedFilled.Download,
-              label = null,
-              contentDescription = "Download",
-              accentTint = MaterialTheme.colorScheme.secondary,
-              active = true,
-              compact = true,
-              onClick = onDownloadClick,
-            )
-          }
-          if (onAudioClick != null) {
-            MeeTubeCardActionPill(
-              icon = Icons.RoundedFilled.Headset,
-              label = null,
-              contentDescription = "Audio Mode",
-              compact = true,
-              onClick = onAudioClick,
-            )
-          }
-          MeeTubeCardActionPill(
-            icon = Icons.RoundedFilled.Bookmark,
-            label = null,
-            contentDescription = if (isSaved) "Saved" else "Save",
-            accentTint = MaterialTheme.colorScheme.primary,
-            active = isSaved,
-            compact = true,
-            onClick = onToggleSave,
-          )
-          MeeTubeCardActionPill(
-            icon = Icons.RoundedFilled.MoreVert,
-            label = null,
-            contentDescription = "Watch details & quality",
-            compact = true,
-            onClick = onMoreClick,
-          )
-        }
-      } else {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Row(
-            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            if (onDownloadClick != null) {
-              MeeTubeCardActionPill(
-                icon = Icons.RoundedFilled.Download,
-                label = "Download",
-                contentDescription = "Download",
-                accentTint = MaterialTheme.colorScheme.secondary,
-                active = true,
-                compact = false,
-                onClick = onDownloadClick,
-              )
-            }
-            if (onAudioClick != null) {
-              MeeTubeCardActionPill(
-                icon = Icons.RoundedFilled.Headset,
-                label = "Audio",
-                contentDescription = "Audio Mode",
-                compact = false,
-                onClick = onAudioClick,
-              )
-            }
-            MeeTubeCardActionPill(
-              icon = Icons.RoundedFilled.Bookmark,
-              label = if (isSaved) "Saved" else "Save",
-              contentDescription = if (isSaved) "Saved" else "Save",
-              accentTint = MaterialTheme.colorScheme.primary,
-              active = isSaved,
-              compact = false,
-              onClick = onToggleSave,
-            )
-          }
-          MeeTubeCardActionPill(
-            icon = Icons.RoundedFilled.MoreVert,
-            label = null,
-            contentDescription = "Watch details & quality",
-            compact = false,
-            onClick = onMoreClick,
-          )
-        }
+            .size(if (compact) 28.dp else 36.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onMoreClick),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = Icons.RoundedFilled.MoreVert,
+          contentDescription = "Watch details & quality",
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(if (compact) 16.dp else 20.dp),
+        )
       }
     }
   }
 }
 
 @Composable
-internal fun MeeTubeCardActionPill(
+internal fun YouTubeCardActionPill(
   icon: AppIcon,
   label: String? = null,
   contentDescription: String,
@@ -607,18 +594,23 @@ internal fun MeeTubeCardActionPill(
         if (active) {
           accentTint.copy(alpha = 0.22f)
         } else {
-          MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+          val style = rememberSurfaceInterfaceStyle()
+          val isDark = rememberSurfaceIsDark()
+          style.styledSolidBackground(isDark, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
         },
       border =
-        BorderStroke(
-          width = 0.75.dp,
-          color =
-            if (active) {
-              accentTint.copy(alpha = 0.55f)
-            } else {
-              MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-            },
-        ),
+        if (active) {
+          BorderStroke(0.75.dp, accentTint.copy(alpha = 0.55f))
+        } else {
+          val style = rememberSurfaceInterfaceStyle()
+          val isDark = rememberSurfaceIsDark()
+          val borderScale = rememberSurfaceBorderScale()
+          when (style) {
+            SurfaceInterfaceStyle.LiquidGlass ->
+              if (borderScale > 0f) BorderStroke(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f * borderScale)) else null
+            else -> style.styledBorderStroke(isDark, borderScale)
+          }
+        },
       modifier = Modifier.heightIn(min = pillHeight),
     ) {
       Row(
@@ -651,7 +643,7 @@ internal fun MeeTubeCardActionPill(
 }
 
 @Composable
-internal fun MeeTubePlaylistGridCard(
+internal fun YouTubePlaylistGridCard(
   playlist: YouTubePlaylist,
   onClick: () -> Unit,
   onPlayClick: (() -> Unit)? = null,
@@ -682,12 +674,10 @@ internal fun MeeTubePlaylistGridCard(
       modifier =
         Modifier
           .fillMaxWidth()
-          .clip(shape)
-          .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (compact) 0.58f else 0.62f))
-          .border(
-            width = 0.75.dp,
-            color = cardAccent.copy(alpha = 0.26f),
+          .youtubeCardSurface(
             shape = shape,
+            alpha = if (compact) 0.58f else 0.62f,
+            accentBorder = cardAccent,
           ).clickable(onClick = onClick),
     ) {
       Box(
@@ -832,7 +822,7 @@ internal fun MeeTubePlaylistGridCard(
               verticalAlignment = Alignment.CenterVertically,
             ) {
               if (onPlayClick != null && playlist.videos.isNotEmpty()) {
-                MeeTubeCardActionPill(
+                YouTubeCardActionPill(
                   icon = Icons.RoundedFilled.PlayArrow,
                   label = "Play All",
                   contentDescription = "Play All",
@@ -842,7 +832,7 @@ internal fun MeeTubePlaylistGridCard(
                   onClick = onPlayClick,
                 )
               }
-              MeeTubeCardActionPill(
+              YouTubeCardActionPill(
                 icon = Icons.RoundedFilled.PlaylistPlay,
                 label = "Open Playlist",
                 contentDescription = "Open Playlist",
@@ -853,7 +843,7 @@ internal fun MeeTubePlaylistGridCard(
               )
             }
             if (onDeleteClick != null) {
-              MeeTubeCardActionPill(
+              YouTubeCardActionPill(
                 icon = Icons.RoundedFilled.Delete,
                 label = "Delete",
                 contentDescription = "Delete playlist",
@@ -871,7 +861,7 @@ internal fun MeeTubePlaylistGridCard(
 }
 
 @Composable
-internal fun MeeTubeVideoListRow(
+internal fun YouTubeVideoListRow(
   video: YouTubeVideoItem,
   isSaved: Boolean,
   channelAvatarUrl: String? = null,
@@ -887,9 +877,7 @@ internal fun MeeTubeVideoListRow(
     modifier =
       Modifier
         .fillMaxWidth()
-        .clip(shape)
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f))
-        .border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
+        .youtubeCardSurface(shape = shape, alpha = 0.52f)
         .clickable(onClick = onClick)
         .padding(8.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -910,19 +898,19 @@ internal fun MeeTubeVideoListRow(
         modifier = Modifier.fillMaxSize(),
       )
       if (video.isMembersOnly) {
-        MeeTubeMembersOnlyBadge(
+        YouTubeMembersOnlyBadge(
           modifier = Modifier.align(Alignment.TopStart).padding(5.dp),
         )
       }
       if (video.badgeLabel().isNotBlank()) {
-        MeeTubeDurationBadge(
+        YouTubeDurationBadge(
           durationText = video.badgeLabel(),
           isLive = video.isLive,
           isUpcoming = video.isUpcoming,
           modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp),
         )
       }
-      MeeTubeThumbnailProgressBar(
+      YouTubeThumbnailProgressBar(
         watchProgress = watchProgress,
         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
       )
@@ -940,7 +928,7 @@ internal fun MeeTubeVideoListRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        MeeTubeChannelAvatar(
+        YouTubeChannelAvatar(
           name = video.channelName,
           channelId = video.channelId,
           avatarUrl = channelAvatarUrl ?: video.channelAvatarUrl,
@@ -1018,7 +1006,7 @@ internal fun MeeTubeVideoListRow(
 }
 
 @Composable
-internal fun MeeTubeThumbnailProgressBar(
+internal fun YouTubeThumbnailProgressBar(
   watchProgress: YouTubeWatchProgress?,
   modifier: Modifier = Modifier,
 ) {
@@ -1068,7 +1056,7 @@ private fun YouTubeVideoItem.badgeLabel(): String =
   }
 
 @Composable
-internal fun MeeTubeMembersOnlyBadge(
+internal fun YouTubeMembersOnlyBadge(
   modifier: Modifier = Modifier,
 ) {
   Row(
@@ -1097,7 +1085,7 @@ internal fun MeeTubeMembersOnlyBadge(
 }
 
 @Composable
-internal fun MeeTubeDurationBadge(
+internal fun YouTubeDurationBadge(
   durationText: String,
   isLive: Boolean,
   modifier: Modifier = Modifier,
@@ -1141,7 +1129,7 @@ internal fun MeeTubeDurationBadge(
 }
 
 @Composable
-internal fun MeeTubeGlassPillButton(
+internal fun YouTubeGlassPillButton(
   text: String,
   icon: AppIcon? = null,
   onClick: () -> Unit,
@@ -1150,11 +1138,14 @@ internal fun MeeTubeGlassPillButton(
   highlighted: Boolean = false,
   accentColor: Color? = null,
 ) {
+  val style = rememberSurfaceInterfaceStyle()
+  val borderScale = rememberSurfaceBorderScale()
+  val isDark = rememberSurfaceIsDark()
   val bg =
     when {
       highlighted && accentColor != null -> accentColor
       highlighted -> MaterialTheme.colorScheme.primaryContainer
-      else -> MaterialTheme.colorScheme.surfaceContainerHigh
+      else -> style.styledSolidBackground(isDark, MaterialTheme.colorScheme.surfaceContainerHigh)
     }
   val fg =
     when {
@@ -1163,13 +1154,19 @@ internal fun MeeTubeGlassPillButton(
       !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
       else -> MaterialTheme.colorScheme.onSurface
     }
+  val border = when {
+    highlighted -> BorderStroke(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f))
+    style == SurfaceInterfaceStyle.LiquidGlass ->
+      if (borderScale > 0f) BorderStroke(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f * borderScale)) else null
+    else -> style.styledBorderStroke(isDark, borderScale)
+  }
   Row(
     modifier =
       modifier
         .height(38.dp)
         .clip(Capsule())
         .background(bg)
-        .border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f), Capsule())
+        .then(if (border != null) Modifier.border(border, Capsule()) else Modifier)
         .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
         .padding(horizontal = 14.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -1196,7 +1193,7 @@ internal fun MeeTubeGlassPillButton(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun MeeTubeWatchSheet(
+internal fun YouTubeWatchSheet(
   selected: YouTubeVideoItem,
   channelAvatarUrl: String? = null,
   description: String = "",
@@ -1254,7 +1251,7 @@ internal fun MeeTubeWatchSheet(
     ) {
       item(key = "watch_hero", contentType = "watch_hero") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          // Video Header Preview (MeeTube watch card look)
+          // Video Header Preview (YouTube watch card look)
           Box(
             modifier =
               Modifier
@@ -1277,26 +1274,26 @@ internal fun MeeTubeWatchSheet(
               )
             }
             if (selected.isMembersOnly) {
-              MeeTubeMembersOnlyBadge(
+              YouTubeMembersOnlyBadge(
                 modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
               )
             }
             if (watchProgress?.isWatched == true) {
-              MeeTubeDurationBadge(
+              YouTubeDurationBadge(
                 durationText = "Watched",
                 isLive = false,
                 modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
               )
             }
             if (selected.badgeLabel().isNotBlank()) {
-              MeeTubeDurationBadge(
+              YouTubeDurationBadge(
                 durationText = selected.badgeLabel(),
                 isLive = selected.isLive,
                 isUpcoming = selected.isUpcoming,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
               )
             }
-            MeeTubeThumbnailProgressBar(
+            YouTubeThumbnailProgressBar(
               watchProgress = watchProgress,
               modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
             )
@@ -1325,13 +1322,13 @@ internal fun MeeTubeWatchSheet(
       }
 
       item(key = "watch_channel_row", contentType = "watch_channel_row") {
-        // Channel & High-Contrast Subscribe Pill Row (MeeTube watch.jpg)
+        // Channel & High-Contrast Subscribe Pill Row (YouTube watch.jpg)
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          MeeTubeChannelAvatar(
+          YouTubeChannelAvatar(
             name = selected.channelName,
             channelId = selected.channelId,
             avatarUrl = channelAvatarUrl ?: selected.channelAvatarUrl,
@@ -1346,7 +1343,7 @@ internal fun MeeTubeWatchSheet(
             modifier = Modifier.weight(1f),
           )
           if (selected.channelId.isNotBlank()) {
-            MeeTubeGlassPillButton(
+            YouTubeGlassPillButton(
               text = if (isSubscribed) "Subscribed" else "Subscribe",
               icon = if (isSubscribed) Icons.RoundedFilled.Check else null,
               highlighted = !isSubscribed,
@@ -1383,14 +1380,14 @@ internal fun MeeTubeWatchSheet(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            MeeTubeGlassPillButton(
+            YouTubeGlassPillButton(
               text = if (isSaved) "Saved" else "Save",
               icon = Icons.RoundedFilled.Bookmark,
               highlighted = isSaved,
               onClick = onToggleSave,
             )
             if (onStartEndlessRadio != null) {
-              MeeTubeGlassPillButton(
+              YouTubeGlassPillButton(
                 text = "Radio Mix",
                 icon = Icons.RoundedFilled.QueueMusic,
                 highlighted = false,
@@ -1398,7 +1395,7 @@ internal fun MeeTubeWatchSheet(
               )
             }
             if (onPlayNext != null) {
-              MeeTubeGlassPillButton(
+              YouTubeGlassPillButton(
                 text = "Play Next",
                 icon = Icons.RoundedFilled.SkipNext,
                 highlighted = false,
@@ -1406,7 +1403,7 @@ internal fun MeeTubeWatchSheet(
               )
             }
             if (onAddToQueue != null) {
-              MeeTubeGlassPillButton(
+              YouTubeGlassPillButton(
                 text = "Queue",
                 icon = Icons.RoundedFilled.AddToQueue,
                 highlighted = false,
@@ -1414,7 +1411,7 @@ internal fun MeeTubeWatchSheet(
               )
             }
             if (onAddToPlaylist != null) {
-              MeeTubeGlassPillButton(
+              YouTubeGlassPillButton(
                 text = "Playlist",
                 icon = Icons.RoundedFilled.PlaylistAdd,
                 highlighted = false,
@@ -1426,14 +1423,14 @@ internal fun MeeTubeWatchSheet(
               enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(180)) + expandHorizontally(),
               exit = if (reduceMotion) ExitTransition.None else fadeOut(tween(140)) + shrinkHorizontally(),
             ) {
-              MeeTubeGlassPillButton(
+              YouTubeGlassPillButton(
                 text = "Download",
                 icon = Icons.RoundedFilled.Download,
                 highlighted = showDownloadPicker,
                 onClick = { showDownloadPicker = !showDownloadPicker },
               )
             }
-            MeeTubeGlassPillButton(
+            YouTubeGlassPillButton(
               text = "Share",
               icon = Icons.RoundedFilled.Share,
               highlighted = false,
@@ -1476,7 +1473,7 @@ internal fun MeeTubeWatchSheet(
                   verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                   downloadableQualities.forEach { (presetLabel, option) ->
-                    MeeTubeGlassPillButton(
+                    YouTubeGlassPillButton(
                       text = presetLabel,
                       icon = Icons.RoundedFilled.Download,
                       onClick = {
@@ -1495,7 +1492,7 @@ internal fun MeeTubeWatchSheet(
       val cleanDesc = description.trim()
       if (cleanDesc.isNotEmpty() || isLoadingDescription) {
         item(key = "watch_description", contentType = "watch_description") {
-          MeeTubeDescriptionCard(
+          YouTubeDescriptionCard(
             videoId = selected.videoId,
             description = cleanDesc,
             isLoading = isLoadingDescription,
@@ -1512,7 +1509,7 @@ internal fun MeeTubeWatchSheet(
                 ?.qualities
                 ?.let(resolveAutoQualityOption)
             }
-          MeeTubeChaptersCard(
+          YouTubeChaptersCard(
             chapters = chapters,
             fallbackThumbnailUrl = selected.thumbnailUrl,
             canJumpDirectly = readyQuality != null && onPlayChapter != null,
@@ -1529,7 +1526,7 @@ internal fun MeeTubeWatchSheet(
 
       if (commentsContinuationToken != null || comments.isNotEmpty() || isLoadingComments || commentsError != null) {
         item(key = "watch_comments", contentType = "watch_comments") {
-          MeeTubeCommentsCard(
+          YouTubeCommentsCard(
             videoId = selected.videoId,
             comments = comments,
             hasMore = commentsContinuationToken != null,
@@ -1663,7 +1660,7 @@ internal fun MeeTubeWatchSheet(
                   verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                   activeStream.qualities.forEach { option ->
-                    MeeTubeGlassPillButton(
+                    YouTubeGlassPillButton(
                       text = option.label,
                       highlighted = option == autoOption,
                       accentColor = MaterialTheme.colorScheme.primary,
@@ -1714,7 +1711,7 @@ internal fun MeeTubeWatchSheet(
                 modifier = Modifier.fillMaxSize(),
               )
               if (nextVideo.badgeLabel().isNotBlank()) {
-                MeeTubeDurationBadge(
+                YouTubeDurationBadge(
                   durationText = nextVideo.badgeLabel(),
                   isLive = nextVideo.isLive,
                   isUpcoming = nextVideo.isUpcoming,
@@ -1746,7 +1743,7 @@ internal fun MeeTubeWatchSheet(
 }
 
 @Composable
-private fun MeeTubeChaptersCard(
+private fun YouTubeChaptersCard(
   chapters: List<app.video.player.data.youtube.YouTubeChapter>,
   fallbackThumbnailUrl: String,
   canJumpDirectly: Boolean,
@@ -1757,9 +1754,7 @@ private fun MeeTubeChaptersCard(
     modifier =
       Modifier
         .fillMaxWidth()
-        .clip(shape)
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f))
-        .border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
+        .youtubeCardSurface(shape = shape, alpha = 0.56f)
         .padding(vertical = 10.dp),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
@@ -1820,7 +1815,7 @@ private fun MeeTubeChaptersCard(
                 modifier = Modifier.fillMaxSize(),
               )
             }
-            MeeTubeDurationBadge(
+            YouTubeDurationBadge(
               durationText = formatWatchTimestamp((chapter.startMs / 1000L).toInt().coerceAtLeast(0)),
               isLive = false,
               modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
@@ -1841,7 +1836,7 @@ private fun MeeTubeChaptersCard(
 }
 
 @Composable
-private fun MeeTubeDescriptionCard(
+private fun YouTubeDescriptionCard(
   videoId: String,
   description: String,
   isLoading: Boolean,
@@ -1852,9 +1847,7 @@ private fun MeeTubeDescriptionCard(
     modifier =
       Modifier
         .fillMaxWidth()
-        .clip(shape)
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f))
-        .border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
+        .youtubeCardSurface(shape = shape, alpha = 0.56f)
         .animateContentSize()
         .then(if (description.isNotEmpty()) Modifier.clickable { expanded = !expanded } else Modifier)
         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1908,7 +1901,7 @@ private fun MeeTubeDescriptionCard(
 }
 
 @Composable
-private fun MeeTubeCommentsCard(
+private fun YouTubeCommentsCard(
   videoId: String,
   comments: List<YouTubeComment>,
   hasMore: Boolean,
@@ -1922,9 +1915,7 @@ private fun MeeTubeCommentsCard(
     modifier =
       Modifier
         .fillMaxWidth()
-        .clip(shape)
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f))
-        .border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
+        .youtubeCardSurface(shape = shape, alpha = 0.56f)
         .animateContentSize()
         .padding(horizontal = 12.dp, vertical = 10.dp),
     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2001,7 +1992,7 @@ private fun MeeTubeCommentsCard(
               horizontalArrangement = Arrangement.spacedBy(10.dp),
               verticalAlignment = Alignment.Top,
             ) {
-              MeeTubeChannelAvatar(
+              YouTubeChannelAvatar(
                 name = comment.author,
                 channelId = comment.author,
                 avatarUrl = comment.avatarUrl.takeIf { it.isNotBlank() },
@@ -2067,7 +2058,7 @@ private fun MeeTubeCommentsCard(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun MeeTubeVerifyWebViewDialog(
+internal fun YouTubeVerifyWebViewDialog(
   url: String,
   onDoneAndRetry: () -> Unit,
   onDismiss: () -> Unit,
@@ -2196,7 +2187,7 @@ internal fun MeeTubeVerifyWebViewDialog(
 }
 
 @Composable
-internal fun MeeTubeDownloadRow(
+internal fun YouTubeDownloadingRow(
   download: AppDownload,
   onPlay: () -> Unit,
   onDelete: () -> Unit,
@@ -2209,6 +2200,14 @@ internal fun MeeTubeDownloadRow(
   val canPlay =
     download.isPlayable ||
       download.entity.stagingPath?.startsWith("content://") == true
+  val qualityLabel =
+    remember(download.entity.fileName, download.entity.isAudio) {
+      val base = download.entity.fileName.substringBeforeLast('.')
+      Regex("""(\d{3,4}p(?:60|50|30)?|4K|2K|8K)""", RegexOption.IGNORE_CASE).find(base)?.groupValues?.get(1)
+        ?.uppercase(java.util.Locale.US)?.replace("P", "p")
+        ?: Regex("""(\d{2,3}\s*kbps)""", RegexOption.IGNORE_CASE).find(base)?.groupValues?.get(1)?.replace(" ", "")
+        ?: if (download.entity.isAudio) "Audio" else null
+    }
   val sizeText =
     download.entity.totalBytes.takeIf { it > 0L }?.let { bytes ->
       val mb = bytes / (1024.0 * 1024.0)
@@ -2280,11 +2279,13 @@ internal fun MeeTubeDownloadRow(
         }
         val badgeText =
           when {
+            download.isActive && !qualityLabel.isNullOrBlank() -> "$qualityLabel • ${download.entity.progress.coerceIn(0, 100)}%"
             download.isActive -> "${download.entity.progress.coerceIn(0, 100)}%"
+            !qualityLabel.isNullOrBlank() -> qualityLabel
             download.entity.isAudio -> "Audio"
             else -> "Video"
           }
-        MeeTubeDurationBadge(
+        YouTubeDurationBadge(
           durationText = badgeText,
           isLive = false,
           modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp),
@@ -2316,6 +2317,21 @@ internal fun MeeTubeDownloadRow(
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             )
+          }
+          if (!qualityLabel.isNullOrBlank()) {
+            Surface(
+              shape = CircleShape,
+              color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
+            ) {
+              Text(
+                text = qualityLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.secondary,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+              )
+            }
           }
           if (!sizeText.isNullOrBlank()) {
             Text(
@@ -2355,7 +2371,7 @@ internal fun MeeTubeDownloadRow(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         if (canPlay) {
-          MeeTubeCardActionPill(
+          YouTubeCardActionPill(
             icon = Icons.RoundedFilled.PlayArrow,
             label = if (download.entity.isAudio) "Listen" else "Play",
             contentDescription = "Play offline file",
@@ -2366,7 +2382,7 @@ internal fun MeeTubeDownloadRow(
           )
         }
         if (download.isActive && onPause != null) {
-          MeeTubeCardActionPill(
+          YouTubeCardActionPill(
             icon = Icons.RoundedFilled.Pause,
             label = "Pause",
             contentDescription = "Pause download",
@@ -2377,7 +2393,7 @@ internal fun MeeTubeDownloadRow(
           )
         }
         if (isPaused && onResume != null) {
-          MeeTubeCardActionPill(
+          YouTubeCardActionPill(
             icon = Icons.RoundedFilled.PlayArrow,
             label = "Resume",
             contentDescription = "Resume download",
@@ -2388,7 +2404,7 @@ internal fun MeeTubeDownloadRow(
           )
         }
         if (isFailed && onRetry != null) {
-          MeeTubeCardActionPill(
+          YouTubeCardActionPill(
             icon = Icons.RoundedFilled.Refresh,
             label = "Retry",
             contentDescription = "Retry download",
@@ -2399,7 +2415,7 @@ internal fun MeeTubeDownloadRow(
           )
         }
         if ((download.isActive || isPaused) && onCancel != null) {
-          MeeTubeCardActionPill(
+          YouTubeCardActionPill(
             icon = Icons.RoundedFilled.Close,
             label = "Cancel",
             contentDescription = "Cancel download",
@@ -2410,7 +2426,7 @@ internal fun MeeTubeDownloadRow(
           )
         }
       }
-      MeeTubeCardActionPill(
+      YouTubeCardActionPill(
         icon = Icons.RoundedFilled.Delete,
         label = if (download.isActive || isPaused) null else "Delete",
         contentDescription = "Delete download",
@@ -2557,12 +2573,14 @@ internal fun YouTubeDownloadQualityDialog(
                       )
                       val formatLabel =
                         when {
+                          option.isHls -> "HLS"
                           option.mimeType?.contains("webm", ignoreCase = true) == true -> "WEBM"
                           option.isAudioOnly -> "M4A"
                           else -> "MP4"
                         }
                       val kindLabel =
                         when {
+                          option.isHls -> "Segment download"
                           option.isAudioOnly -> "Audio"
                           option.audioUrl != null -> "Adaptive"
                           else -> "Muxed"

@@ -88,6 +88,7 @@ import app.video.player.ui.browser.cards.rememberMediaSelectionShape
 import app.video.player.ui.icons.AppIcon
 import app.video.player.ui.icons.Icon
 import app.video.player.ui.icons.AnimatedIcon
+import app.video.player.ui.liquidglass.rememberSurfaceBorderScale
 import app.video.player.ui.browser.cards.mediaCardClickable
 import app.video.player.ui.icons.Icons
 import app.video.player.ui.player.controls.components.tvFocusHighlight
@@ -137,6 +138,7 @@ fun SharedMusicTrackListItem(
   val preferences = koinInject<BrowserPreferences>()
   val leftAction by preferences.videoSwipeLeft.collectAsState()
   val rightAction by preferences.videoSwipeRight.collectAsState()
+  val borderScale = rememberSurfaceBorderScale()
   VideoSwipeSurface(
     identity = swipeIdentity,
     leftAction = leftAction,
@@ -150,10 +152,11 @@ fun SharedMusicTrackListItem(
       .clip(cardShape)
       .then(
         when {
+          borderScale <= 0f -> Modifier
           isPlaying && !isSelected ->
-            Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.48f), cardShape)
+            Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.48f * borderScale), cardShape)
           !isSelected ->
-            Modifier.border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f), cardShape)
+            Modifier.border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f * borderScale), cardShape)
           else -> Modifier
         }
       )
@@ -296,14 +299,16 @@ fun SharedMusicTrackListItem(
               } else {
                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
               },
-              border = BorderStroke(
-                0.75.dp,
-                if (isLosslessBadge) {
-                  MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
-                } else {
-                  MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
-                },
-              ),
+              border = if (borderScale > 0f) {
+                BorderStroke(
+                  0.75.dp,
+                  if (isLosslessBadge) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.50f * borderScale)
+                  } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f * borderScale)
+                  },
+                )
+              } else null,
             ) {
               Text(
                 text = audioFormatBadge,
@@ -387,6 +392,7 @@ fun SharedMusicGridCard(
   modifier: Modifier = Modifier,
 ) {
   val cardShape = rememberMediaSelectionShape(isSelected, true, selectionNeighbors)
+  val cardPalette = app.video.player.ui.liquidglass.rememberUnifiedMediaCardPalette(isPlaying = isPlaying)
   Card(
     modifier = modifier
       .then(if (cardWidth != null) Modifier.width(cardWidth) else Modifier.fillMaxWidth())
@@ -396,17 +402,16 @@ fun SharedMusicGridCard(
       .tvContextMenu(onLongClick)
       .mediaCardClickable(onClick = onClick, onLongClick = onLongClick),
     shape = cardShape,
+    border = if (isSelected) null else cardPalette.border,
     colors = CardDefaults.cardColors(
       containerColor = animatedSelectionColor(
         selected = isSelected,
-        unselectedColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isPlaying) 0.35f else 0f),
+        unselectedColor = cardPalette.containerColor,
       ),
     )
   ) {
     Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(if (isCircular) 8.dp else 5.dp),
+      modifier = Modifier.fillMaxWidth(),
       horizontalAlignment = if (isCircular) Alignment.CenterHorizontally else Alignment.Start,
     ) {
       val audioPreferences = koinInject<AudioPreferences>()
@@ -417,8 +422,9 @@ fun SharedMusicGridCard(
       Box(
         modifier = Modifier
           .fillMaxWidth()
+          .then(if (isCircular) Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp) else Modifier)
           .aspectRatio(1f)
-          .clip(if (isCircular) CircleShape else AppShapeScale.medium)
+          .then(if (isCircular) Modifier.clip(CircleShape) else Modifier)
           .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
       ) {
@@ -458,10 +464,10 @@ fun SharedMusicGridCard(
         }
       }
 
-      Spacer(modifier = Modifier.height(if (isCircular) 8.dp else 6.dp))
-
       Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalAlignment = if (isCircular) Alignment.CenterHorizontally else Alignment.Start,
       ) {
         Text(
@@ -472,7 +478,7 @@ fun SharedMusicGridCard(
           ),
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
-          color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+          color = cardPalette.titleColor,
           textAlign = if (isCircular) TextAlign.Center else TextAlign.Start,
           modifier = Modifier.fillMaxWidth(),
         )
@@ -483,7 +489,7 @@ fun SharedMusicGridCard(
             style = MaterialTheme.typography.bodySmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            color = if (isPlaying) MaterialTheme.colorScheme.primary.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = cardPalette.subtitleColor,
             textAlign = if (isCircular) TextAlign.Center else TextAlign.Start,
             modifier = Modifier.fillMaxWidth(),
           )

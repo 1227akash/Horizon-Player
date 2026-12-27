@@ -159,8 +159,8 @@ const engines = {
   },
   casting: {
     badge: 'DLNA / UPnP + SMB / WebDAV',
-    title: 'Cast to any TV or stream your home server.',
-    desc: 'Zero-dependency local network casting and direct streaming from SMB, FTP, WebDAV, and HTTPS servers with full resume support.',
+    title: 'Ad-blocked browser, 32-part downloader & DLNA.',
+    desc: 'Stream with a built-in uBlock-style ad blocker & media sniffer, download with a pure-Kotlin MKV muxer (1-32 parts), or cast via DLNA / SMB / WebDAV.',
     bullets: [
       'Built-in DLNA / UPnP discovery for smart TVs & speakers',
       'Direct SMB, FTP, WebDAV & custom URL streaming',
@@ -309,7 +309,7 @@ async function hydrateRelease() {
     const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
     if (!res.ok) return;
     const data = await res.json();
-    const tag = data.tag_name || 'v1.5.9';
+    const tag = data.tag_name || 'v1.6.0';
     document.querySelectorAll('[data-release-tag]').forEach(el => { el.textContent = tag; });
     const assets = Array.isArray(data.assets) ? data.assets : [];
 

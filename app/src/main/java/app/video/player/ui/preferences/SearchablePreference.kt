@@ -1350,6 +1350,15 @@ object SearchablePreferences {
       // search coverage and exact lazy-list navigation cannot drift independently.
       addSearchEntries(
         category = "Appearance",
+        screen = PreferencesScreen,
+        anchorItemIndex = 0,
+        SearchEntrySpec(
+          R.string.pref_surface_style_title,
+          listOf("surface", "interface", "liquid glass", "matte", "amoled", "expressive", "m3", "frosted", "satin", "minimal", "outline", "mono", "blur", "style"),
+        ),
+      )
+      addSearchEntries(
+        category = "Appearance",
         screen = AppearancePreferencesScreen,
         anchorItemIndex = 3,
         SearchEntrySpec(R.string.pref_tree_flatten_depth_title, listOf("tree", "folder", "path", "flatten", "compression")),
@@ -1391,6 +1400,62 @@ object SearchablePreferences {
         SearchEntrySpec(
           R.string.pref_settings_style_title,
           listOf("settings", "style", "layout", "aurora", "android 17", "matte", "expressive", "pill", "theme"),
+        ),
+        SearchEntrySpec(
+          R.string.pref_sub_category_style_title,
+          listOf("sub", "category", "chips", "tabs", "filter", "music", "movies", "videos", "youtube", "expanding", "slim", "tonal", "pill", "bar", "style"),
+        ),
+        SearchEntrySpec(
+          R.string.pref_home_daily_greeting_title,
+          listOf("greeting", "good morning", "afternoon", "evening", "night", "banner", "home", "welcome", "hide", "show"),
+        ),
+        SearchEntrySpec(
+          R.string.pref_home_festival_wishes_title,
+          listOf("festival", "indian", "diwali", "holi", "eid", "dussehra", "republic", "independence", "christmas", "chhath", "ganesh", "rakhi", "janmashtami", "wishes", "greeting", "banner", "home"),
+        ),
+        SearchEntrySpec(
+          R.string.pref_swipe_between_main_tabs_title,
+          listOf("swipe", "tabs", "main", "home", "movies", "videos", "music", "stream", "youtube", "pager", "horizontal", "gesture", "navigation", "enable", "disable"),
+        ),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_daily_wallpaper_title,
+          keywords = listOf("wallpaper", "daily", "online", "bing", "picsum", "random", "auto", "refresh", "background"),
+          category = "Appearance",
+          screen = WallpaperPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_auto_cache_clean_title,
+          keywords = listOf("cache", "auto", "clean", "clear", "storage", "weekly", "launch", "manual", "cleanup", "advanced"),
+          category = "Advanced",
+          screen = AdvancedPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_download_parts_title,
+          keywords = listOf("download", "parts", "1dm", "idm", "parallel", "segments", "speed", "threads", "range", "multi", "downloader", "streaming"),
+          category = "Downloader & Streaming",
+          screen = DownloaderPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_social_extractor_api_title,
+          keywords = listOf("cobalt", "api", "extractor", "instagram", "pinterest", "facebook", "twitter", "x", "download", "social", "downloader", "streaming"),
+          category = "Downloader & Streaming",
+          screen = DownloaderPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.downloads_location,
+          keywords = listOf("download", "folder", "location", "path", "storage", "save", "downloader", "streaming"),
+          category = "Downloader & Streaming",
+          screen = DownloaderPreferencesScreen,
         ),
       )
       add(

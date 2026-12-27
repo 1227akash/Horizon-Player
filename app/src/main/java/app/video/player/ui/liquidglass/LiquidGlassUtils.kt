@@ -54,9 +54,13 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.opacity
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
 import app.video.player.preferences.AppearancePreferences
 import app.video.player.preferences.LiquidGlassHighlightStyle
+import app.video.player.preferences.SurfaceInterfaceStyle
 import app.video.player.preferences.preference.collectAsState
+import app.video.player.ui.theme.DarkMode
 import app.video.player.ui.player.controls.PlayerButtonAlpha
 import org.koin.compose.koinInject
 import kotlinx.coroutines.CoroutineScope
@@ -80,14 +84,179 @@ internal val LocalPlayerHdrOutputEnabled = staticCompositionLocalOf { false }
  */
 internal val LocalPlayerLiquidGlassActive = staticCompositionLocalOf<Boolean?> { null }
 
+internal val LocalSurfaceInterfaceStyle = staticCompositionLocalOf<SurfaceInterfaceStyle?> { null }
+internal val LocalSurfaceBorderScale = staticCompositionLocalOf<Float?> { null }
+internal val LocalSurfaceIsDark = staticCompositionLocalOf<Boolean?> { null }
+
 /**
- * Whether Liquid Glass applies here. Player components read this instead of the raw preference,
- * so they fall back to their regular, non-glass form whenever the player turns glass off.
+ * Whether optical Liquid Glass applies here (strictly [SurfaceInterfaceStyle.LiquidGlass] only).
+ * Frosted Satin uses its own calm uniform silk blur via [frostedSatinActive] without lens optics.
  */
 @Composable
 fun liquidGlassActive(): Boolean {
     val enabled by koinInject<AppearancePreferences>().liquidGlassEnabled.collectAsState()
-    return enabled && LocalPlayerLiquidGlassActive.current != false
+    val interfaceStyle = rememberSurfaceInterfaceStyle()
+    return enabled && interfaceStyle.usesLiquidGlass && LocalPlayerLiquidGlassActive.current != false
+}
+
+/**
+ * Whether calm uniform Frosted Satin silk blur applies here (no lens refraction, no specular rim,
+ * and completely independent of the Liquid Glass toggle). Paused automatically in video player
+ * whenever Cool Thermal / Battery Saver sets [LocalPlayerLiquidGlassActive] to false.
+ */
+@Composable
+fun frostedSatinActive(): Boolean {
+    val interfaceStyle = rememberSurfaceInterfaceStyle()
+    return interfaceStyle == SurfaceInterfaceStyle.FrostedSatin && LocalPlayerLiquidGlassActive.current != false
+}
+
+@Composable
+fun rememberSurfaceBorderScale(): Float {
+    LocalSurfaceBorderScale.current?.let { return it }
+    val style by koinInject<AppearancePreferences>().surfaceBorderStyle.collectAsState()
+    return style.alphaScale
+}
+
+@Composable
+fun rememberSurfaceInterfaceStyle(): SurfaceInterfaceStyle {
+    LocalSurfaceInterfaceStyle.current?.let { return it }
+    val style by koinInject<AppearancePreferences>().surfaceInterfaceStyle.collectAsState()
+    return style
+}
+
+@Composable
+fun rememberSurfaceIsDark(): Boolean {
+    LocalSurfaceIsDark.current?.let { return it }
+    val darkMode by koinInject<AppearancePreferences>().darkMode.collectAsState()
+    val systemDark = isSystemInDarkTheme()
+    return when (darkMode) {
+        DarkMode.System -> systemDark
+        DarkMode.Dark -> true
+        DarkMode.Light -> false
+    }
+}
+
+@Composable
+fun SurfaceInterfaceStyle.styledSolidBackground(
+    isDark: Boolean,
+    fallbackColor: Color,
+    wallpaperActive: Boolean = false,
+): Color = when (this) {
+    SurfaceInterfaceStyle.AmoledMatte ->
+        if (isDark) Color(0xFF141518) else Color(0xFFE8EAED)
+    SurfaceInterfaceStyle.MaterialExpressive ->
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    SurfaceInterfaceStyle.MinimalOutline ->
+        if (isDark) Color(0xFF060608) else Color(0xFFFFFFFF)
+    SurfaceInterfaceStyle.FrostedSatin ->
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+            alpha = if (wallpaperActive) 0.50f else if (isDark) 0.68f else 0.80f,
+        )
+    SurfaceInterfaceStyle.LiquidGlass -> fallbackColor
+}
+
+@Composable
+fun SurfaceInterfaceStyle.styledBorderStroke(
+    isDark: Boolean,
+    borderScale: Float,
+): BorderStroke? = when (this) {
+    SurfaceInterfaceStyle.MinimalOutline ->
+        BorderStroke(1.dp, (if (isDark) Color.White else Color.Black).copy(alpha = 0.28f))
+    SurfaceInterfaceStyle.AmoledMatte ->
+        if (borderScale > 0f) {
+            BorderStroke(0.75.dp, (if (isDark) Color.White else Color.Black).copy(alpha = 0.08f * borderScale))
+        } else {
+            null
+        }
+    SurfaceInterfaceStyle.FrostedSatin ->
+        if (borderScale > 0f) {
+            BorderStroke(0.65.dp, (if (isDark) Color.White else Color.Black).copy(alpha = 0.10f * borderScale))
+        } else {
+            null
+        }
+    SurfaceInterfaceStyle.MaterialExpressive, SurfaceInterfaceStyle.LiquidGlass -> null
+}
+
+/**
+ * Resolved Option A (Unified Card) palette that guarantees crisp text legibility on bright
+ * wallpapers while adapting seamlessly to all 5 SurfaceInterfaceStyles in dark & light themes.
+ */
+data class UnifiedMediaCardPalette(
+    val containerColor: Color,
+    val titleColor: Color,
+    val subtitleColor: Color,
+    val border: BorderStroke?,
+)
+
+@Composable
+fun rememberUnifiedMediaCardPalette(
+    wallpaperActive: Boolean = app.video.player.ui.theme.LocalAppWallpaperActive.current,
+    isPlaying: Boolean = false,
+): UnifiedMediaCardPalette {
+    val style = rememberSurfaceInterfaceStyle()
+    val isDark = rememberSurfaceIsDark()
+    val borderScale = rememberSurfaceBorderScale()
+    val usesDarkWallpaperGlass = wallpaperActive && style == SurfaceInterfaceStyle.LiquidGlass
+    val baseBg = when (style) {
+        SurfaceInterfaceStyle.AmoledMatte ->
+            if (isDark) Color(0xFF141518) else Color(0xFFE8EAED)
+        SurfaceInterfaceStyle.MinimalOutline ->
+            if (isDark) Color(0xFF060608) else Color(0xFFFFFFFF)
+        SurfaceInterfaceStyle.MaterialExpressive ->
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        SurfaceInterfaceStyle.FrostedSatin ->
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                alpha = if (wallpaperActive) 0.84f else if (isDark) 0.82f else 0.90f,
+            )
+        SurfaceInterfaceStyle.LiquidGlass ->
+            if (wallpaperActive) {
+                Color(0xFF0E1217).copy(alpha = 0.84f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f)
+            }
+    }
+    val containerColor = if (isPlaying) {
+        if (usesDarkWallpaperGlass) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f)
+        } else {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f)
+        }
+    } else {
+        baseBg
+    }
+    val titleColor = when {
+        isPlaying -> MaterialTheme.colorScheme.primary
+        usesDarkWallpaperGlass -> Color.White
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val subtitleColor = when {
+        isPlaying -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+        usesDarkWallpaperGlass -> Color.White.copy(alpha = 0.78f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val border = when {
+        isPlaying -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.82f))
+        style == SurfaceInterfaceStyle.LiquidGlass ->
+            if (borderScale > 0f || wallpaperActive) {
+                BorderStroke(
+                    0.75.dp,
+                    if (usesDarkWallpaperGlass) {
+                        Color.White.copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f * borderScale.coerceAtLeast(0.5f))
+                    },
+                )
+            } else {
+                null
+            }
+        else -> style.styledBorderStroke(isDark, borderScale)
+    }
+    return UnifiedMediaCardPalette(
+        containerColor = containerColor,
+        titleColor = titleColor,
+        subtitleColor = subtitleColor,
+        border = border,
+    )
 }
 
 object LiquidControlColors {

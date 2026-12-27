@@ -414,13 +414,17 @@ fun PlayerControls(
   val appearancePreferences = koinInject<AppearancePreferences>()
   val liquidGlassPreference by appearancePreferences.liquidGlassEnabled.collectAsState()
   val liquidGlassInHdr by appearancePreferences.liquidGlassInHdr.collectAsState()
-  val hdrOutputPreference by koinInject<DecoderPreferences>().hdrScreenOutput.collectAsState()
+  val decoderPrefs = koinInject<DecoderPreferences>()
+  val hdrOutputPreference by decoderPrefs.hdrScreenOutput.collectAsState()
+  val alwaysCoolThermalPref by decoderPrefs.alwaysCoolThermalMode.collectAsState()
+  val batterySaverActive by viewModel.isBatterySaver.collectAsState()
   // Glass needs the video on the Compose-recordable renderer, so this mirrors the renderer choice.
-  // When HDR output keeps the video on a native surface ("Liquid glass in HDR" off, or HDR owned by
-  // mpv.conf), every player control uses its regular form, exactly as with Liquid Glass off.
+  // When Cool Thermal / Battery Saver is active, or HDR keeps the video on a native surface
+  // ("Liquid glass in HDR" off, or HDR owned by mpv.conf), every player control uses its regular
+  // non-blur form to minimize GPU/heat overhead.
   val enableLiquidGlass =
     shouldUseTextureRendering(
-      liquidGlass = liquidGlassPreference,
+      liquidGlass = liquidGlassPreference && !alwaysCoolThermalPref && !batterySaverActive,
       hdrOutput = hdrOutputPreference,
       liquidGlassInHdr = liquidGlassInHdr,
     )
@@ -574,7 +578,7 @@ fun PlayerControls(
   val backgroundPlaybackEnabled by PlaybackSession.videoBackgroundPlaybackEnabled.collectAsState(
     initial = PlaybackSession.isVideoBackgroundPlaybackEnabled(),
   )
-  val isBatterySaver by viewModel.isBatterySaver.collectAsState()
+  val isBatterySaver = batterySaverActive
 
   val onOpenSheet: (Sheets) -> Unit = remember(viewModel) {
     {
@@ -894,9 +898,10 @@ fun PlayerControls(
       }
     }
 
+    val effectiveLiquidGlass = enableLiquidGlass && !isBatterySaver
     CompositionLocalProvider(
       LocalPlayerHdrOutputEnabled provides isHdrOutputEnabled,
-      LocalPlayerLiquidGlassActive provides enableLiquidGlass,
+      LocalPlayerLiquidGlassActive provides effectiveLiquidGlass,
       LocalForceDarkPlayerButtonsBackground provides forceDarkButtonBackground,
       LocalPlayerButtonsOpacity provides playerButtonsBackgroundOpacity.coerceIn(0f, 1f),
       LocalPlayerButtonAlpha provides playerButtonsOpacity.coerceIn(0f, 1f),
@@ -1119,8 +1124,9 @@ fun PlayerControls(
   }
   // Native HDR output is a separate SurfaceView: Kyaant cannot sample it from Compose.
   // Hide the live sampler during mode changes and use the non-sampling frosted treatment.
+  val effectiveLiquidGlass = enableLiquidGlass && !isBatterySaver
   val playerKyantBackdrop = videoBackdrop.takeIf {
-    enableLiquidGlass &&
+    effectiveLiquidGlass &&
       (!isHdrOutputEnabled || liquidGlassInHdr) &&
       videoSurface?.isTextureSurface == true &&
       videoSurfaceReady &&
@@ -1133,7 +1139,7 @@ fun PlayerControls(
   CompositionLocalProvider(
     LocalKyantPlayerBackdrop provides playerKyantBackdrop,
     LocalPlayerHdrOutputEnabled provides isHdrOutputEnabled,
-    LocalPlayerLiquidGlassActive provides enableLiquidGlass,
+    LocalPlayerLiquidGlassActive provides effectiveLiquidGlass,
     LocalForceDarkPlayerButtonsBackground provides forceDarkButtonBackground,
     LocalPlayerButtonsOpacity provides playerButtonsBackgroundOpacity.coerceIn(0f, 1f),
     LocalPlayerButtonAlpha provides playerButtonsOpacity.coerceIn(0f, 1f),

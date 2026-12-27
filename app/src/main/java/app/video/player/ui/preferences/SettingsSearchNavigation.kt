@@ -68,6 +68,10 @@ private val settingsSearchListAnchors: Map<Screen, List<SettingsSearchListAnchor
       listOf(
         SettingsSearchListAnchor(titleRes = R.string.pref_appearance_title, itemIndex = 0),
         SettingsSearchListAnchor(titleRes = R.string.pref_settings_style_title, itemIndex = 1),
+        SettingsSearchListAnchor(titleRes = R.string.pref_sub_category_style_title, itemIndex = 1),
+        SettingsSearchListAnchor(titleRes = R.string.pref_home_daily_greeting_title, itemIndex = 1),
+        SettingsSearchListAnchor(titleRes = R.string.pref_home_festival_wishes_title, itemIndex = 1),
+        SettingsSearchListAnchor(titleRes = R.string.pref_swipe_between_main_tabs_title, itemIndex = 1),
         SettingsSearchListAnchor(titleRes = R.string.pref_appearance_amoled_mode_title, itemIndex = 1),
         SettingsSearchListAnchor(titleRes = R.string.pref_app_icon_title, itemIndex = 1),
         SettingsSearchListAnchor(titleRes = R.string.pref_appearance_system_font_title, itemIndex = 1),
@@ -230,6 +234,13 @@ private val settingsSearchListAnchors: Map<Screen, List<SettingsSearchListAnchor
         SettingsSearchListAnchor(titleRes = R.string.pref_preferred_formats_title, itemIndex = 5),
         SettingsSearchListAnchor(titleRes = R.string.pref_preferred_encodings_title, itemIndex = 5),
         SettingsSearchListAnchor(titleRes = R.string.pref_subtitles_clear_downloads, itemIndex = 5),
+      ),
+
+    DownloaderPreferencesScreen to
+      listOf(
+        SettingsSearchListAnchor(titleRes = R.string.downloads_location, itemIndex = 1),
+        SettingsSearchListAnchor(titleRes = R.string.pref_download_parts_title, itemIndex = 3),
+        SettingsSearchListAnchor(titleRes = R.string.pref_social_extractor_api_title, itemIndex = 5),
       ),
 
     AdvancedPreferencesScreen to
