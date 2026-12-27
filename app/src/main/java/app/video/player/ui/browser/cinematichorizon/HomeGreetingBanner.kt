@@ -229,7 +229,7 @@ fun HomeGreetingBanner(
         activeFestival != null -> activeFestival.subtitle
         else -> activeDaily?.subtitle.orEmpty()
       }
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     val bgBrush = remember(accent, primary) {
       Brush.horizontalGradient(
         colors = listOf(

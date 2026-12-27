@@ -134,7 +134,7 @@ fun SharedMusicTrackListItem(
   containerColor: Color? = null,
 ) {
   val selectionShape = rememberMediaSelectionShape(isSelected, false, selectionNeighbors)
-  val cardShape = if (!isSelected && shape != null) shape else RoundedCornerShape(18.dp)
+  val cardShape = if (!isSelected && shape != null) shape else RoundedCornerShape(20.dp)
   val preferences = koinInject<BrowserPreferences>()
   val leftAction by preferences.videoSwipeLeft.collectAsState()
   val rightAction by preferences.videoSwipeRight.collectAsState()
@@ -169,7 +169,7 @@ fun SharedMusicTrackListItem(
         selected = isSelected,
         unselectedColor =
           if (isPlaying) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-          else containerColor ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f),
+          else containerColor ?: MaterialTheme.colorScheme.surfaceContainerLow,
       ),
       contentColor = MaterialTheme.colorScheme.onSurface,
     ),
