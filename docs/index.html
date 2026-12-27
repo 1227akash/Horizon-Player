@@ -5,16 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#020409">
   <title>Horizon Player — Cinema &amp; Hi-Res Audio for Android · By Akash Tiwari</title>
-  <meta name="description" content="Horizon Player v1.6.0 — Ultra-fast Android Video &amp; Hi-Res Audio player powered by mpv, FFmpeg, Oboe C++ and Jetpack Compose. Liquid Glass OLED UI, Vulkan HDR, 15-band PEQ, ad-free 4K YouTube hub, uBlock-style browser &amp; 32-part downloader. By Akash Tiwari.">
-  <meta property="og:title" content="Horizon Player v1.6.0 — Cinema &amp; Hi-Res Audio by Akash Tiwari">
+  <meta name="description" content="Horizon Player v1.7.1 — Ultra-fast Android Video &amp; Hi-Res Audio player powered by mpv, FFmpeg, Oboe C++ and Jetpack Compose. Liquid Glass OLED UI, Vulkan HDR, 15-band PEQ, ad-free 4K YouTube hub, uBlock-style browser &amp; 32-part downloader. By Akash Tiwari.">
+  <meta property="og:title" content="Horizon Player v1.7.1 — Cinema &amp; Hi-Res Audio by Akash Tiwari">
   <meta property="og:description" content="mpv + FFmpeg + Oboe C++ bit-perfect audio, Vulkan HDR, synced lyrics, YouTube &amp; DLNA casting for Android.">
-  <meta property="og:image" content="https://1227akash.github.io/Horizon-Player/logo.png?v=1.6.3">
-  <link rel="icon" type="image/png" href="logo.png?v=1.6.3">
+  <meta property="og:image" content="https://1227akash.github.io/Horizon-Player/horizon-banner.jpg">
+  <link rel="icon" type="image/png" href="logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
-  <script defer src="app.js"></script>
+  <link rel="stylesheet" href="style.css?v=171">
+  <script defer src="app.js?v=171"></script>
 </head>
 <body>
   <div class="scroll-progress" id="scroll-progress" aria-hidden="true"></div>
@@ -25,11 +25,11 @@
   <header class="topbar" id="topbar">
     <div class="topbar-inner">
       <a class="brand" href="#top">
-        <img src="logo.png?v=1.6.3" alt="Horizon Player logo" width="34" height="34">
-        <span>Horizon<b>.</b></span>
+        <img src="logo.png" alt="Horizon Player logo" width="34" height="34">
+        <span>Horizon Player</span>
       </a>
       <nav class="nav-links" id="nav-links" aria-label="Primary navigation">
-        <a href="#engine">Engine</a>
+        <a href="#engine">App tour</a>
         <a href="#features">Features</a>
         <a href="#gallery">Showcase</a>
         <a href="#download">Download</a>
@@ -48,22 +48,17 @@
   <main id="top">
     <!-- HERO -->
     <section class="hero wrap">
-      <div class="hero-orb">
-        <img src="logo.png?v=1.6.3" alt="Horizon Player blue ribbon play icon" width="112" height="112">
-      </div>
-      <div class="eyebrow">
-        <span class="pulse-dot" aria-hidden="true"></span>
-        <span>Horizon Player <strong data-release-tag>v1.6.0</strong> &nbsp;·&nbsp; By Akash Tiwari</span>
-      </div>
-      <h1>Cinema in your pocket.<br><span class="grad-text">Pure lossless sound.</span></h1>
-      <p class="hero-sub">
-        Powered by <strong>mpv</strong>, <strong>FFmpeg</strong>, <strong>Oboe C++</strong> and <strong>Jetpack Compose</strong>.
-        Liquid Glass OLED interface, Vulkan HDR, 15-band parametric EQ, ad-free 4K YouTube hub and zero telemetry.
-      </p>
+      <h1 class="hero-stage">
+        <span class="stage-glow" aria-hidden="true"></span>
+        <span class="stage-frame" id="stage-frame">
+          <img src="horizon-banner.jpg" width="1600" height="720" fetchpriority="high" alt="Horizon Player — Music, video and streaming for Android">
+        </span>
+      </h1>
+      <p class="hero-sub">Resume a movie, shuffle your library or open a stream. Keep listening as you browse with the floating mini player.</p>
       <div class="hero-ctas">
         <a class="btn btn-primary" href="#download">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-          Download <span data-release-tag>v1.6.0</span> APK
+          Download <span data-release-tag>v1.7.1</span> APK
         </a>
         <a class="btn btn-glass" href="https://github.com/1227akash/Horizon-Player" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1.1-.8.1-.8.1-.8 1.2.1 1.9 1.3 1.9 1.3 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.3.5-2.4 1.3-3.2-.1-.3-.6-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.7 1.6.2 2.9.1 3.2.8.8 1.3 1.9 1.3 3.2 0 4.7-2.8 5.7-5.5 6 .4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .5Z"/></svg>
@@ -77,25 +72,6 @@
         <span>Privacy <b>100% Zero Telemetry</b></span>
       </div>
 
-      <div class="hero-stage reveal">
-        <div class="stage-glow" aria-hidden="true"></div>
-        <div class="stage-frame" id="stage-frame">
-          <img src="screenshots/1.jpg" alt="Horizon Player tablet cinematic home hub showcasing Continue Watching, Dolby Digital+ badges and live audio VU meters">
-          <div class="stage-chip chip-left" aria-hidden="true">
-            <div class="eq-bars"><i></i><i></i><i></i><i></i></div>
-            <div>
-              <strong>Oboe Exclusive MMAP</strong>
-              <small>BIT-PERFECT · USB DAC</small>
-            </div>
-          </div>
-          <div class="stage-chip chip-right" aria-hidden="true">
-            <div>
-              <strong>Vulkan + libplacebo</strong>
-              <small>10-BIT HDR · 4K 60FPS</small>
-            </div>
-          </div>
-        </div>
-      </div>
     </section>
 
     <!-- MARQUEE -->
@@ -103,44 +79,34 @@
       <div class="marquee-track">
         <span>mpv + FFmpeg</span><span>Oboe C++ Audio</span><span>Vulkan HDR</span><span>15-Band PEQ</span>
         <span>AutoEQ Catalog</span><span>4K YouTube Hub</span><span>SponsorBlock</span><span>Synced Karaoke Lyrics</span>
-        <span>DLNA Casting</span><span>Biometric Vault</span><span>Always-Cool Thermal Mode</span><span>By Akash Tiwari</span>
+        <span>DLNA Casting</span><span>Biometric Vault</span><span>High refresh rate</span><span>By Akash Tiwari</span>
         <span>mpv + FFmpeg</span><span>Oboe C++ Audio</span><span>Vulkan HDR</span><span>15-Band PEQ</span>
         <span>AutoEQ Catalog</span><span>4K YouTube Hub</span><span>SponsorBlock</span><span>Synced Karaoke Lyrics</span>
-        <span>DLNA Casting</span><span>Biometric Vault</span><span>Always-Cool Thermal Mode</span><span>By Akash Tiwari</span>
+        <span>DLNA Casting</span><span>Biometric Vault</span><span>High refresh rate</span><span>By Akash Tiwari</span>
       </div>
     </div>
 
-    <!-- INTERACTIVE ENGINE -->
     <section class="section wrap" id="engine">
       <div class="section-head reveal">
-        <div class="section-kicker">01 &nbsp; Architecture</div>
-        <h2>Five flagship engines.<br><span class="grad-text">One liquid-glass shell.</span></h2>
-        <p>Explore the native stack powering every frame, waveform, stream, and private folder inside Horizon Player.</p>
+        <div class="section-kicker">01 &nbsp; App tour</div>
+        <h2>Inside <span class="grad-text">Horizon Player</span></h2>
       </div>
-
-      <div class="engine-tabs reveal" role="tablist" aria-label="Architecture modules">
-        <button class="engine-tab" type="button" role="tab" aria-selected="true" data-engine="video">Video · mpv</button>
-        <button class="engine-tab" type="button" role="tab" aria-selected="false" data-engine="audio">Audio · Oboe C++</button>
-        <button class="engine-tab" type="button" role="tab" aria-selected="false" data-engine="youtube">YouTube · 4K</button>
-        <button class="engine-tab" type="button" role="tab" aria-selected="false" data-engine="casting">Cast · DLNA</button>
-        <button class="engine-tab" type="button" role="tab" aria-selected="false" data-engine="privacy">Privacy · Vault</button>
+      <div class="engine-tabs reveal" role="group" aria-label="Explore app screens">
+        <button class="engine-tab" type="button" aria-pressed="true" data-engine="home">Home</button>
+        <button class="engine-tab" type="button" aria-pressed="false" data-engine="music-feed">Music feed</button>
+        <button class="engine-tab" type="button" aria-pressed="false" data-engine="artists">Artist spotlight</button>
+        <button class="engine-tab" type="button" aria-pressed="false" data-engine="now-playing">Now playing</button>
+        <button class="engine-tab" type="button" aria-pressed="false" data-engine="audio-info">Audio information</button>
+        <button class="engine-tab" type="button" aria-pressed="false" data-engine="streaming">Online streaming</button>
       </div>
-
       <div class="engine-panel reveal">
-        <div class="engine-copy" id="engine-copy">
-          <div class="engine-badge" id="engine-badge">mpv + libplacebo + FFmpeg</div>
-          <h3 id="engine-title">Cinema-grade Vulkan HDR playback.</h3>
-          <p id="engine-desc">Hardware-direct decoding with 10-bit tone mapping, custom GLSL shaders, OpenSubtitles REST v1, Night Warm Tint, and Always-Cool Thermal Mode.</p>
-          <ul class="engine-list" id="engine-list">
-            <li>HW+ Direct decode for H.265, AV1, VP9 &amp; 10-bit HDR</li>
-            <li>Lowest display refresh-rate lock during playback to save battery</li>
-            <li>Portrait &amp; landscape PiP, gesture macros &amp; merged series sheets</li>
-            <li>Independent 1-tap Clear Voice (Dialogue Focus) for movies</li>
-          </ul>
+        <div class="engine-copy" id="engine-copy" aria-live="polite">
+          <div class="engine-badge" id="engine-badge">Home</div>
+          <h3 id="engine-title">Pick up where you left off.</h3>
+          <p id="engine-desc">Home brings recent videos and music together. Open a quick shortcut or browse by media type.</p>
+          <ul class="engine-list" id="engine-list"><li>Time-based greeting</li><li>Quick access to recent files</li><li>Resume a video from its saved position</li></ul>
         </div>
-        <div class="engine-visual">
-          <img id="engine-img" src="screenshots/movie_details.jpg" alt="Horizon Player movie details and episode sheet">
-        </div>
+        <div class="engine-visual"><img id="engine-img" src="screenshots/home.webp" alt="Horizon Player Home"></div>
       </div>
     </section>
 
@@ -149,7 +115,7 @@
       <div class="section-head center reveal">
         <div class="section-kicker">02 &nbsp; Capabilities</div>
         <h2>Crafted for <span class="grad-text">obsessive detail.</span></h2>
-        <p>Every shader, DSP curve, and gesture is tuned for smooth 120 Hz browsing and whisper-cool OLED playback.</p>
+        <p>Explore playback controls, audio tools and streaming options.</p>
       </div>
 
       <div class="bento">
@@ -162,8 +128,8 @@
 
         <article class="card span-4 reveal">
           <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2v4m0 12v4M4.9 4.9l2.8 2.8m8.6 8.6 2.8 2.8M2 12h4m12 0h4"/></svg></div>
-          <h3>Always-Cool Thermal Mode</h3>
-          <p>Continuous thermal monitoring pauses heavy shaders, caps decoder threads, and locks playback to the lowest supported refresh rate while keeping browsing at 120 Hz.</p>
+          <h3>High refresh rate</h3>
+          <p>The player requests the highest refresh rate available at your current resolution. Your display and battery settings determine the actual frame rate.</p>
         </article>
 
         <article class="card span-4 reveal">
@@ -202,12 +168,8 @@
     <section class="section wrap" id="gallery">
       <div class="section-head reveal">
         <div class="section-kicker">03 &nbsp; Showcase</div>
-        <h2>Liquid Glass OLED.<br><span class="grad-text">Phone &amp; Tablet Studio.</span></h2>
-        <p>Tap any screenshot to inspect it in fullscreen cinema view.</p>
-      </div>
-      <div class="gallery-filters reveal" role="tablist" aria-label="Device previews">
-        <button class="engine-tab" type="button" role="tab" aria-selected="true" data-gallery="phone">Phone Experience</button>
-        <button class="engine-tab" type="button" role="tab" aria-selected="false" data-gallery="tablet">Tablet Studio</button>
+        <h2>Horizon Player <span class="grad-text">in action</span></h2>
+        <p>Open a screenshot to see it full size.</p>
       </div>
       <div class="gallery-grid reveal" id="gallery-grid"></div>
     </section>
@@ -216,7 +178,7 @@
     <section class="section wrap" id="download">
       <div class="section-head center reveal">
         <div class="section-kicker">04 &nbsp; Official Release</div>
-        <h2>Download Horizon Player <span class="grad-text" data-release-tag>v1.6.0</span></h2>
+        <h2>Download Horizon Player <span class="grad-text" data-release-tag>v1.7.1</span></h2>
         <p>Signed APKs built and verified via GitHub Actions with SHA-256 digests directly from <strong>1227akash/Horizon-Player</strong>.</p>
       </div>
 
@@ -224,7 +186,7 @@
         <article class="dl-card featured reveal">
           <div class="dl-tag">Recommended · Most Phones</div>
           <h3>ARM64-v8a (Standard)</h3>
-          <div class="dl-meta" id="meta-arm64">v1.6.0 · ~37.7 MB</div>
+          <div class="dl-meta" id="meta-arm64">v1.7.1 · ~38.0 MiB</div>
           <p>Vulkan + OpenGL ES rendering with full libplacebo HDR tone-mapping for modern 64-bit Android 9.0+ phones and tablets.</p>
           <a class="btn btn-primary" id="dl-arm64" href="https://github.com/1227akash/Horizon-Player/releases/latest" target="_blank" rel="noopener">Download ARM64 APK</a>
           <div class="dl-sha" id="sha-arm64">Android 9.0+ · Signed Release</div>
@@ -233,7 +195,7 @@
         <article class="dl-card reveal">
           <div class="dl-tag">All Architectures</div>
           <h3>Universal (Standard)</h3>
-          <div class="dl-meta" id="meta-universal">v1.6.0 · ~106.7 MB</div>
+          <div class="dl-meta" id="meta-universal">v1.7.1 · ~107.0 MiB</div>
           <p>Bundles arm64-v8a, armeabi-v7a, x86 and x86_64 binaries inside one package. Ideal if you are unsure which CPU your device uses.</p>
           <a class="btn btn-glass" id="dl-universal" href="https://github.com/1227akash/Horizon-Player/releases/latest" target="_blank" rel="noopener">Download Universal APK</a>
           <div class="dl-sha" id="sha-universal">Android 9.0+ · All ABIs</div>
@@ -242,7 +204,7 @@
         <article class="dl-card reveal">
           <div class="dl-tag">Legacy &amp; Car Head Units</div>
           <h3>No-Vulkan (OpenGL ES)</h3>
-          <div class="dl-meta" id="meta-novulkan">v1.6.0 · ~28.3 MB</div>
+          <div class="dl-meta" id="meta-novulkan">v1.7.1 · ~28.3 MiB</div>
           <p>Pure OpenGL ES backend without Vulkan 1.1 symbols for Android 8.0/8.1 phones, older GPUs, and 32-bit armeabi-v7a car head units.</p>
           <a class="btn btn-glass" id="dl-novulkan" href="https://github.com/1227akash/Horizon-Player/releases/latest" target="_blank" rel="noopener">Download No-Vulkan APK</a>
           <div class="dl-sha" id="sha-novulkan">Android 8.0+ · OpenGL ES</div>
@@ -258,7 +220,7 @@
       </div>
       <div class="maintainer reveal">
         <div class="maintainer-logo">
-          <img src="logo.png?v=1.6.3" alt="Horizon Player icon" width="120" height="120">
+          <img src="logo.png" alt="Horizon Player icon" width="120" height="120">
         </div>
         <div>
           <h3>Akash Tiwari</h3>
@@ -280,10 +242,10 @@
   <footer>
     <div class="wrap footer-inner">
       <a class="brand" href="#top">
-        <img src="logo.png?v=1.6.3" alt="" width="28" height="28">
+        <img src="logo.png" alt="" width="28" height="28">
         <span>Horizon Player</span>
       </a>
-      <div>Built &amp; maintained by <strong>Akash Tiwari</strong> &nbsp;·&nbsp; <span data-release-tag>v1.6.0</span></div>
+      <div>Built &amp; maintained by <strong>Akash Tiwari</strong> &nbsp;·&nbsp; <span data-release-tag>v1.7.1</span></div>
       <div class="footer-links">
         <a href="https://github.com/1227akash/Horizon-Player/blob/main/LICENSE" target="_blank" rel="noopener">AGPL-3.0 License</a>
         <a href="https://github.com/1227akash/Horizon-Player/issues" target="_blank" rel="noopener">Issues</a>
@@ -297,7 +259,7 @@
     <button class="lightbox-close" id="lb-close" type="button" aria-label="Close preview">×</button>
     <button class="lightbox-nav lightbox-prev" id="lb-prev" type="button" aria-label="Previous screenshot">‹</button>
     <div>
-      <img id="lightbox-img" src="" alt="">
+      <img id="lightbox-img" alt="">
       <div class="lightbox-cap" id="lightbox-cap"></div>
     </div>
     <button class="lightbox-nav lightbox-next" id="lb-next" type="button" aria-label="Next screenshot">›</button>

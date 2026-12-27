@@ -1,23 +1,28 @@
-<div align="center">
+<a href="https://1227akash.github.io/Horizon-Player/"><img width="100%" src="docs/horizon-banner.jpg" alt="Horizon Player — Music, video and streaming for Android"></a>
 
-<img src="app/src/main/assets/branding/horizon_logo.png" width="128" height="128" alt="Horizon Player" /><br>
+<p align="center"><a href="https://github.com/1227akash/Horizon-Player/releases/latest"><strong>Download APK</strong></a> · <a href="https://1227akash.github.io/Horizon-Player/">Website</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="#build-from-source">Build from source</a></p>
 
-# ✦ HORIZON PLAYER ✦
+## Horizon Player
 
-### `NEXT-GEN CINEMA • BIT-PERFECT HI-RES AUDIO • LIQUID GLASS`
+An open-source Android player for local videos, music and online streams. Resume a movie from Home, explore your music by artist or decade, and keep listening while you browse.
 
-[![Release](https://img.shields.io/github/v/release/1227akash/Horizon-Player?style=for-the-badge&color=a855f7&labelColor=0b0914)](https://github.com/1227akash/Horizon-Player/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/1227akash/Horizon-Player/total?style=for-the-badge&color=ec4899&labelColor=0b0914)](https://github.com/1227akash/Horizon-Player/releases)
-[![Stars](https://img.shields.io/github/stars/1227akash/Horizon-Player?style=for-the-badge&color=eab308&labelColor=0b0914)](https://github.com/1227akash/Horizon-Player/stargazers)
-[![Android](https://img.shields.io/badge/Android-9.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white&labelColor=0b0914)](https://github.com/1227akash/Horizon-Player/releases/latest)
-[![Engine](https://img.shields.io/badge/Engine-mpv%20%2B%20Oboe%20C%2B%2B-6366f1?style=for-the-badge&labelColor=0b0914)](https://mpv.io/)
-[![License](https://img.shields.io/badge/License-AGPL--3.0-8b5cf6?style=for-the-badge&labelColor=0b0914)](LICENSE)
+### What’s new in v1.7.1
 
-[Download APK](https://github.com/1227akash/Horizon-Player/releases/latest) • [Changelog](CHANGELOG.md)
+- A time-based greeting and Quick access bring recent media to the front of Home.
+- The full music player slides down to the mini player. Queue preparation and artwork lookup run off the UI thread.
+- The app requests the highest supported refresh rate at the current resolution. Actual performance depends on the device and system settings.
 
-</div>
+## Screenshots
 
----
+| Home | Music feed | Artist spotlight |
+| :---: | :---: | :---: |
+| <a href="docs/screenshots/home.webp"><img width="248" alt="Home — Continue watching or open recent media" src="docs/screenshots/home.webp"></a> | <a href="docs/screenshots/music-feed.webp"><img width="248" alt="Music feed — Library mixes and listening history" src="docs/screenshots/music-feed.webp"></a> | <a href="docs/screenshots/artists.webp"><img width="248" alt="Artist spotlight — Artist pages and recent tracks" src="docs/screenshots/artists.webp"></a> |
+
+| Now playing | Audio information | Online streaming |
+| :---: | :---: | :---: |
+| <a href="docs/screenshots/now-playing.webp"><img width="248" alt="Now playing — Artwork and playback controls" src="docs/screenshots/now-playing.webp"></a> | <a href="docs/screenshots/audio-info.webp"><img width="248" alt="Audio information — Sample rate, levels and spectrogram" src="docs/screenshots/audio-info.webp"></a> | <a href="docs/screenshots/streaming.webp"><img width="248" alt="Online streaming — Stream links and manage downloads" src="docs/screenshots/streaming.webp"></a> |
+
+[Open the interactive gallery](https://1227akash.github.io/Horizon-Player/#gallery)
 
 ## ⚡ Core Architecture
 
@@ -33,53 +38,6 @@
 
 ---
 
-## 📸 Visual Showcase
-
-### 📱 Phone & Portrait Experience
-
-| Hi-Res Audio Player | Real-Time Synced Lyrics | Movie Details & Episodes |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/audio_player.jpg" width="240" alt="Audio Player" /> | <img src="docs/screenshots/audio_lyrics.jpg" width="240" alt="Synced Lyrics" /> | <img src="docs/screenshots/movie_details.jpg" width="240" alt="Movie Details" /> |
-
-| Expressive Preferences | YouTube Feed & MiniPlayer | YouTube Music & Song ID |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/preferences.jpg" width="240" alt="Preferences" /> | <img src="docs/screenshots/youtube_subscriptions.jpg" width="240" alt="YouTube Subscriptions" /> | <img src="docs/screenshots/youtube_music.jpg" width="240" alt="YouTube Music" /> |
-
----
-
-### 🖥️ Tablet & Landscape Studio
-
-<div align="center">
-  <em>3-Column Audio Studio • Movies Hub • Video Folders • Music Library • Liquid Glass Appearance • Player & About</em>
-</div>
-
-<br>
-
-| Home Hub | Movies & Series | Video Folders |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/1.jpg" width="100%" alt="Tablet Home Hub" /> | <img src="docs/screenshots/2.jpg" width="100%" alt="Tablet Movies" /> | <img src="docs/screenshots/3.jpg" width="100%" alt="Tablet Folders" /> |
-
-| Music Library | Appearance & Glass | 3-Column Audio Player |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/4.jpg" width="100%" alt="Tablet Music" /> | <img src="docs/screenshots/5.jpg" width="100%" alt="Tablet Appearance" /> | <img src="docs/screenshots/6.jpg" width="100%" alt="Tablet Audio Player" /> |
-
-| Movie Details | Pro Video Player | About & Engine |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/7.jpg" width="100%" alt="Tablet Movie Details" /> | <img src="docs/screenshots/8.jpg" width="100%" alt="Tablet Video Player" /> | <img src="docs/screenshots/9.jpg" width="100%" alt="Tablet About" /> |
-
-| Tablet YouTube Subscriptions | Tablet YouTube Music |
-| :---: | :---: |
-| <img src="docs/screenshots/tablet_youtube_subscriptions.jpg" width="100%" alt="Tablet YouTube Subscriptions" /> | <img src="docs/screenshots/tablet_youtube_music.jpg" width="100%" alt="Tablet YouTube Music" /> |
-
----
-
-## 🚀 v1.6.0 Highlights
-
-- **🌐 Streaming Browser & uBlock-Style Ad Blocker:** Persistent mini-browser, WebView media sniffer, HLS/yt-dlp quality pickers, in-player quality switching, and external download receiver.
-- **⬇️ Concurrent 1–32 Part Downloader & MKV Muxer:** Queue concurrency slider, speed limit, Wi-Fi only mode, auto-retry, Pause/Resume all, lossless pure-Kotlin MKV muxer, and optional **Media Extractor Plugin** (`plugin-mediaplugin`).
-- **🎧 Universal USB DAC Volume & YouTube Music Hero Deck:** Universal DAC volume control, FLAC seek resume, Hero Deck, 2×3 Bento grid, and inline Moods picker.
-- **🎨 Surface Styles, Wallpapers & Search:** Segregated **Liquid Glass** / **Frosted Satin** styles, daily online wallpapers (Wallhaven/Bing/Picsum), dismissible greeting/festival banner, **Settings Search**, and **Auto-Clean Cache**.
-
 ## ✨ Feature Matrix
 
 - **🎧 Bit-Perfect USB DAC & Signal Path:**
@@ -93,7 +51,7 @@
   - Dedicated swipeable **YouTube** tab (**Subscriptions**, **Music**, **Playlist**, **Saved** / **Disliked**, **History**, **Download**) featuring an integrated **YouTube Music** hub (**Quick Picks**, **Liked Music**, mood chips, albums/playlists/artists, **Start Endless Radio**, **Skip Non-Music Intro/Outro**, **Swipe-to-Queue**, **Commute / Offline Queue Preloader**, **Instant Video ↔ Lyrics/Art Switch**, live search suggestions & Music Search), independent per-page **Grid / List / Card** layouts, auto-hiding/auto-revealing top bar, configurable YouTube back button & Back-to-close-app focus mode, account subscription & playlist sync, sticky channel-specific **Video / Playlist** views + **Clear Subscriptions**, **Members only** video badges, Watch Details with visual chapters, comments, VTT captions, **SponsorBlock** auto-skip, direct **Share**, in-player **Like / Dislike** recommendation controls (with accidental-tap confirmation), public storage downloads with resolution picker, direct-stream fallback, and **Pause / Resume**, resilient cipher/PoToken stream resolution, and playback up to **4K (2160p)** via a bounded-range loopback proxy.
   - Switch cleanly between **Video** and **Audio-Only** mode or pick video quality via top-right player controls and `InAppMusicPlayer`, with press-and-hold tooltips across controls, smooth Next/Previous track transitions, reliable detached queue advance, auto-pause on incoming/outgoing calls (even in PiP), and smart reopen directly into YouTube playback when active in the background.
 - **🎬 Pro Video, Subtitles & Movies Hub:**
-  - Merged **Movies / Videos** browser (swipeable Folders & All Videos) alongside **Music** and **YouTube** tabs, **OpenSubtitles REST API v1** search & download, **Night Warm Tint**, **Dim Screen on Long Pause**, **Battery Saver** & **Always-Cool Thermal Mode** (pausing heavy shaders & switching Video/Audio playback to the lowest supported display refresh rate), **Custom Gesture Macros**, **Continue Watching** home-screen widget, merged series episode sheets, instant Movie Details with TMDB episode thumbnails/descriptions, **Cinemeta** fallback, watched indicators, and crisp SVG format badges (`MP4`, `H.265`, `AV1`, `10-BIT`, `5.1`, `SRT`).
+  - Merged **Movies / Videos** browser (swipeable Folders & All Videos) alongside **Music** and **YouTube** tabs, **OpenSubtitles REST API v1** search & download, **Night Warm Tint**, **Dim Screen on Long Pause**, **Battery Saver** & **Always-Cool Thermal Mode**, **Custom Gesture Macros**, **Continue Watching** home-screen widget, merged series episode sheets, instant Movie Details with TMDB episode thumbnails/descriptions, **Cinemeta** fallback, watched indicators, and crisp SVG format badges (`MP4`, `H.265`, `AV1`, `10-BIT`, `5.1`, `SRT`).
 - **🌐 Network, DLNA Casting & Media Servers:**
   - Zero-dependency **DLNA / UPnP TV & Speaker Casting**, plus direct streaming from SMB, FTP, WebDAV, and custom URLs (HTTPS-enforced for non-local/public servers).
 - **🔮 Liquid Glass & Tablet Smoothness:**
@@ -114,7 +72,7 @@ Both flavors share the exact same UI, YouTube/YouTube Music hub, synced lyrics, 
 
 ---
 
-## 🛠️ Build from Source
+## Build from source
 
 ```bash
 # Standard (Vulkan + GLES, Android 9.0+)

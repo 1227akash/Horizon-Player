@@ -116,151 +116,121 @@ document.querySelectorAll('.card').forEach(card => {
   }, { passive: true });
 });
 
-// 5. Interactive Engine Switcher
-const engines = {
-  video: {
-    badge: 'mpv + libplacebo + FFmpeg',
-    title: 'Cinema-grade Vulkan HDR playback.',
-    desc: 'Hardware-direct decoding with 10-bit tone mapping, custom GLSL shaders, OpenSubtitles REST v1, Night Warm Tint, and Always-Cool Thermal Mode.',
-    bullets: [
-      'HW+ Direct decode for H.265, AV1, VP9 & 10-bit HDR',
-      'Lowest display refresh-rate lock during playback to save battery',
-      'Portrait & landscape PiP, gesture macros & merged series sheets',
-      'Independent 1-tap Clear Voice (Dialogue Focus) for movies'
-    ],
-    img: 'screenshots/movie_details.jpg',
-    alt: 'Horizon Player movie details and episode sheet'
-  },
-  audio: {
-    badge: 'Oboe C++ + USB DAC Driver',
-    title: 'Bit-perfect lossless audio & 15-band PEQ.',
-    desc: 'Bypass Android resampling with exclusive MMAP / userspace USB DAC output, searchable AutoEQ headphone profiles, and real-time FFT spectrogram analysis.',
-    bullets: [
-      'Smart USB DAC detection restricted strictly to TYPE_USB_DEVICE',
-      'Synced word-by-word karaoke lyrics with zero-blur hierarchy',
-      '15-band native C++ parametric EQ, crossfeed & EBU R128 loudnorm',
-      'Audio Spectrogram analyzer (Peak, RMS, PNG export) & .cue sheets'
-    ],
-    img: 'screenshots/audio_player.jpg',
-    alt: 'Horizon Player hi-res audio player interface'
-  },
-  youtube: {
-    badge: 'InnerTube + SponsorBlock + 4K',
-    title: 'Ad-free YouTube & Music hub up to 2160p.',
-    desc: 'Stream music & videos seamlessly with SponsorBlock auto-skip, endless radio, acoustic song recognition, and instant Video-to-Audio switching.',
-    bullets: [
-      'Quick Picks, Liked Music, visual chapters & Members-only badges',
-      'Pause/resume downloads with resolution picker & direct fallback',
-      'High-bitrate Opus audio & optional JioSaavn 320 kbps matching',
-      'Swipe-to-queue, offline queue preloader & VTT captions'
-    ],
-    img: 'screenshots/youtube_music.jpg',
-    alt: 'Horizon Player YouTube Music hub'
-  },
-  casting: {
-    badge: 'DLNA / UPnP + SMB / WebDAV',
-    title: 'Ad-blocked browser, 32-part downloader & DLNA.',
-    desc: 'Stream with a built-in uBlock-style ad blocker & media sniffer, download with a pure-Kotlin MKV muxer (1-32 parts), or cast via DLNA / SMB / WebDAV.',
-    bullets: [
-      'Built-in DLNA / UPnP discovery for smart TVs & speakers',
-      'Direct SMB, FTP, WebDAV & custom URL streaming',
-      'HTTPS enforced for all non-local public server connections',
-      'Android Auto & Car / Driving Mode ready'
-    ],
-    img: 'screenshots/6.jpg',
-    alt: 'Horizon Player 3-column tablet audio studio'
-  },
-  privacy: {
-    badge: 'Biometric Vault · Zero Telemetry',
-    title: '100% private. Zero ads. Zero tracking.',
-    desc: 'Your library stays strictly on your device. Protect sensitive folders with hardware-backed biometrics and enjoy full offline local playback.',
-    bullets: [
-      'Biometric Secure Folder lock with AES-encrypted backups',
-      'Zero analytics SDKs, zero ad networks, zero cloud profiling',
-      'Open-source AGPL-3.0 code audited directly on GitHub',
-      'Android 17 Frosted Depth settings & adaptive OLED theming'
-    ],
-    img: 'screenshots/preferences.jpg',
-    alt: 'Horizon Player preferences and privacy controls'
-  }
-};
-
-const engineTabs = document.querySelectorAll('.engine-tab');
+// One set of screenshots for the guided tour and fullscreen gallery.
+const screens = [
+  [
+    "home",
+    "Home",
+    "Continue watching or open recent media",
+    "Pick up where you left off.",
+    "Home brings recent videos and music together. Open a quick shortcut or browse by media type.",
+    [
+      "Time-based greeting",
+      "Quick access to recent files",
+      "Resume a video from its saved position"
+    ]
+  ],
+  [
+    "music-feed",
+    "Music feed",
+    "Library mixes and listening history",
+    "Rediscover your library.",
+    "Play a shuffled mix or browse collections built from your own songs.",
+    [
+      "Favorites and recently added tracks",
+      "Lossless and decade collections",
+      "Mini player with queue controls"
+    ]
+  ],
+  [
+    "artists",
+    "Artist spotlight",
+    "Artist pages and recent tracks",
+    "Find your next album.",
+    "Explore an artist from your library and jump back into familiar songs.",
+    [
+      "Artist shortcuts",
+      "Artist playback",
+      "Recent listening history"
+    ]
+  ],
+  [
+    "now-playing",
+    "Now playing",
+    "Artwork and playback controls",
+    "Keep the music playing.",
+    "See the cover art, control playback and return to browsing with the mini player.",
+    [
+      "Play, pause and skip tracks",
+      "Shuffle, repeat and sleep timer",
+      "Swipe down to minimize"
+    ]
+  ],
+  [
+    "audio-info",
+    "Audio information",
+    "Sample rate, levels and spectrogram",
+    "Look inside the track.",
+    "Check the decoded audio format and inspect the spectrum of each channel.",
+    [
+      "Sample rate and PCM format",
+      "Peak and RMS levels",
+      "Per-channel spectrogram"
+    ]
+  ],
+  [
+    "streaming",
+    "Online streaming",
+    "Stream links and manage downloads",
+    "Play a link or save it for later.",
+    "Paste a supported media link and choose whether to stream it or download it.",
+    [
+      "Direct media links",
+      "Parallel download segments",
+      "Download queue"
+    ]
+  ]
+];
+const activeShots = screens.map(([id, title, sub]) => [`screenshots/${id}.webp`, title, sub]);
+const engineTabs = document.querySelectorAll('[data-engine]');
 const engineCopy = document.getElementById('engine-copy');
 const engineImg = document.getElementById('engine-img');
-
-engineTabs.forEach(tab => {
-  tab.addEventListener('click', () => {
-    const key = tab.dataset.engine;
-    const data = engines[key];
-    if (!data || tab.getAttribute('aria-selected') === 'true') return;
-    engineTabs.forEach(t => t.setAttribute('aria-selected', String(t === tab)));
-    engineCopy.classList.add('swapping');
-    engineImg.classList.add('swapping');
-    setTimeout(() => {
-      document.getElementById('engine-badge').textContent = data.badge;
-      document.getElementById('engine-title').textContent = data.title;
-      document.getElementById('engine-desc').textContent = data.desc;
-      const ul = document.getElementById('engine-list');
-      ul.innerHTML = '';
-      data.bullets.forEach(b => {
-        const li = document.createElement('li');
-        li.textContent = b;
-        ul.appendChild(li);
-      });
-      engineImg.src = data.img;
-      engineImg.alt = data.alt;
-      engineCopy.classList.remove('swapping');
-      engineImg.classList.remove('swapping');
-    }, 180);
-  });
-});
-
-// 6. Gallery tabs & Lightbox
-const gallerySets = {
-  phone: [
-    ['screenshots/audio_player.jpg', 'Hi-Res Audio Player', 'Waveform seekbar & lossless badges'],
-    ['screenshots/audio_lyrics.jpg', 'Synced Lyrics', 'Word-by-word karaoke wipe & crisp depth'],
-    ['screenshots/movie_details.jpg', 'Movie Details', 'TMDB art, episodes & metadata'],
-    ['screenshots/youtube_music.jpg', 'YouTube Music', 'Quick Picks, radio & song recognition'],
-    ['screenshots/youtube_subscriptions.jpg', 'YouTube Feed', 'Ad-free subscriptions & chapters'],
-    ['screenshots/preferences.jpg', 'Preferences', 'Expressive frosted depth settings']
-  ],
-  tablet: [
-    ['screenshots/1.jpg', 'Tablet Home Hub', 'Cinematic widescreen overview & live VU meters'],
-    ['screenshots/6.jpg', '3-Column Audio Studio', 'Queue, artwork & lyrics side by side'],
-    ['screenshots/2.jpg', 'Movies & Series', 'Adaptive grid with instant resume'],
-    ['screenshots/3.jpg', 'Video Folders', 'Smart folder browser & codec chips'],
-    ['screenshots/4.jpg', 'Music Library', 'Lossless albums, artists & playlists'],
-    ['screenshots/tablet_youtube_music.jpg', 'Tablet YouTube Music', 'Desktop-class streaming workspace']
-  ]
-};
+let switchTimer;
+engineTabs.forEach(tab => tab.addEventListener('click', () => {
+  const idx = screens.findIndex(([id]) => id === tab.dataset.engine);
+  if (idx < 0 || tab.getAttribute('aria-pressed') === 'true') return;
+  engineTabs.forEach(t => t.setAttribute('aria-pressed', String(t === tab)));
+  clearTimeout(switchTimer);
+  engineCopy.classList.add('swapping');
+  engineImg.classList.add('swapping');
+  switchTimer = setTimeout(() => {
+    const [, name, , title, description, details] = screens[idx];
+    document.getElementById('engine-badge').textContent = name;
+    document.getElementById('engine-title').textContent = title;
+    document.getElementById('engine-desc').textContent = description;
+    document.getElementById('engine-list').replaceChildren(...details.map(text => {
+      const li = document.createElement('li');
+      li.textContent = text;
+      return li;
+    }));
+    engineImg.src = activeShots[idx][0];
+    engineImg.alt = name;
+    engineCopy.classList.remove('swapping');
+    engineImg.classList.remove('swapping');
+  }, reduceMotion.matches ? 0 : 140);
+}));
 
 const galleryGrid = document.getElementById('gallery-grid');
-const galTabs = document.querySelectorAll('[data-gallery]');
-let activeShots = gallerySets.phone;
 let lbIndex = 0;
-
-function renderGallery(kind) {
-  activeShots = gallerySets[kind];
-  galleryGrid.classList.toggle('tablet', kind === 'tablet');
-  galleryGrid.innerHTML = '';
-  activeShots.forEach(([src, title, sub], idx) => {
-    const btn = document.createElement('button');
-    btn.className = 'shot';
-    btn.type = 'button';
-    btn.setAttribute('aria-label', `Preview ${title}`);
-    btn.innerHTML = `<img src="${src}" alt="${title}" loading="lazy"><figcaption>${title}<small>${sub}</small></figcaption>`;
-    btn.addEventListener('click', () => openLightbox(idx));
-    galleryGrid.appendChild(btn);
-  });
-}
-galTabs.forEach(tab => tab.addEventListener('click', () => {
-  galTabs.forEach(t => t.setAttribute('aria-selected', String(t === tab)));
-  renderGallery(tab.dataset.gallery);
-}));
-renderGallery('phone');
-
+activeShots.forEach(([src, title, sub], idx) => {
+  const btn = document.createElement('button');
+  btn.className = 'shot';
+  btn.type = 'button';
+  btn.setAttribute('aria-label', `Preview ${title}`);
+  btn.innerHTML = `<img src="${src}" alt="${title}" loading="lazy"><figcaption>${title}<small>${sub}</small></figcaption>`;
+  btn.addEventListener('click', () => openLightbox(idx));
+  galleryGrid.appendChild(btn);
+});
 const lightbox = document.getElementById('lightbox');
 const lbImg = document.getElementById('lightbox-img');
 const lbCap = document.getElementById('lightbox-cap');
@@ -309,7 +279,7 @@ async function hydrateRelease() {
     const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
     if (!res.ok) return;
     const data = await res.json();
-    const tag = data.tag_name || 'v1.6.0';
+    const tag = data.tag_name || 'v1.7.1';
     document.querySelectorAll('[data-release-tag]').forEach(el => { el.textContent = tag; });
     const assets = Array.isArray(data.assets) ? data.assets : [];
 
@@ -322,7 +292,7 @@ async function hydrateRelease() {
       }
       const mb = (asset.size / (1024 * 1024)).toFixed(1);
       const sz = document.getElementById(sizeId);
-      if (sz) sz.textContent = `${tag} · ${mb} MB`;
+      if (sz) sz.textContent = `${tag} · ${mb} MiB`;
       const sh = document.getElementById(shaId);
       if (sh && asset.digest) sh.textContent = asset.digest.replace('sha256:', 'SHA-256: ').slice(0, 32) + '…';
     };
