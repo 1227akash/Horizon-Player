@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Pure OLED black adaptive icon backdrop for the glass aperture logo -->
-    <color name="ic_launcher_background">#FF000000</color>
+    <!-- Pale blue background for the default ribbon -->
+    <color name="ic_launcher_background">#FFE9F4FC</color>
 </resources>

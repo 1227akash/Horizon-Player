@@ -5,7 +5,7 @@
     <style name="Theme.horizonplayer.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_purple_animated</item>
         <item name="windowSplashScreenAnimationDuration">420</item>
-        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenBackground">@color/ic_launcher_background</item>
         <item name="postSplashScreenTheme">@style/Theme.horizonplayer</item>
     </style>
 

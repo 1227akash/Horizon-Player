@@ -350,7 +350,9 @@ private fun IconPreview(
   modifier: Modifier = Modifier,
 ) {
   val reduceMotion = AppMotion.shouldReduceMotion()
-  val fill = colorResource(background.color)
+  val fill = colorResource(
+    if (background == IconBackground.Black && mark == IconMark.Gradient) R.color.ic_launcher_background else background.color,
+  )
   Box(
     modifier = modifier
       .size(size)

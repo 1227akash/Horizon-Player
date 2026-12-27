@@ -1780,7 +1780,7 @@ class MediaPlaybackService :
     NotificationCompat
       .Builder(this, NOTIFICATION_CHANNEL_ID)
       .setContentTitle(getString(R.string.notification_channel_name))
-      .setSmallIcon(R.drawable.ic_launcher_monochrome)
+      .setSmallIcon(R.drawable.ic_horizon_notification)
       .setOnlyAlertOnce(true)
       .setOngoing(true)
       .setSilent(true)
@@ -2025,7 +2025,7 @@ class MediaPlaybackService :
     val builder =
       NotificationCompat
         .Builder(this, NOTIFICATION_CHANNEL_ID)
-        .setSmallIcon(R.drawable.ic_launcher_monochrome)
+        .setSmallIcon(R.drawable.ic_horizon_notification)
         .setContentTitle(title)
         .setContentText(timeline)
         .setSubText(chapterText)
@@ -2068,7 +2068,7 @@ class MediaPlaybackService :
       .setContentTitle(mediaTitle.ifBlank { getString(R.string.player_unknown_video) })
       .setContentText(chapterContentText())
       .setSubText(playbackTimeText())
-      .setSmallIcon(R.drawable.ic_launcher_monochrome)
+      .setSmallIcon(R.drawable.ic_horizon_notification)
       .setLargeIcon(thumbnail)
       .setContentIntent(buildContentIntent())
       .setDeleteIntent(buildTransportIntent(ACTION_NOTIFICATION_CLOSE, 1005))

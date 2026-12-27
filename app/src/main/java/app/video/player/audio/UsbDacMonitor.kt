@@ -524,7 +524,7 @@ class UsbDacMonitor(
     ensureNotificationChannel()
     val manager = notificationManager ?: return
     val notification = NotificationCompat.Builder(appContext, PROMPT_CHANNEL_ID)
-      .setSmallIcon(R.drawable.ic_launcher_monochrome)
+      .setSmallIcon(R.drawable.ic_horizon_notification)
       .setContentTitle("USB DAC Detected: $dacName")
       .setContentText("Enable Bit-Perfect Audio? Tap Accept or Refuse.")
       .setStyle(
@@ -552,7 +552,7 @@ class UsbDacMonitor(
     ensureNotificationChannel()
     val manager = notificationManager ?: return
     val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
-      .setSmallIcon(R.drawable.ic_launcher_monochrome)
+      .setSmallIcon(R.drawable.ic_horizon_notification)
       .setContentTitle("Bit-Perfect Audio ON • $dacName")
       .setContentText("Pause here before playing videos in other apps for proper audio.")
       .setStyle(
@@ -576,7 +576,7 @@ class UsbDacMonitor(
     ensureNotificationChannel()
     val manager = notificationManager ?: return
     val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
-      .setSmallIcon(R.drawable.ic_launcher_monochrome)
+      .setSmallIcon(R.drawable.ic_horizon_notification)
       .setContentTitle("Bit-Perfect Audio OFF • $dacName")
       .setContentText("Using standard Android audio output. Tap Turn On to enable Bit-Perfect.")
       .setPriority(NotificationCompat.PRIORITY_LOW)

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="1350" android:viewportHeight="1350">
+    <group android:name="logo_main" android:pivotX="545" android:pivotY="821"
+        android:translateX="130" android:translateY="-146">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M200 621 L200 433 C200 319 316 257 410 317 L850 608 C917 668 895 772 830 820 L410 542 C325 491 218 543 200 621 Z M200 621 C216 550 310 498 395 536 L395 1027 L200 1136 Z M202 1239 L830 820 C894 777 918 673 850 608 L1006 711 C1084 765 1080 882 1008 931 L411 1326 C330 1378 217 1332 202 1239 Z" />
+    </group>
+</vector>

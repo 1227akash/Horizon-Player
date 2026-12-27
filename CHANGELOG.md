@@ -2,6 +2,10 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
+## 1.6.3
+
+- New blue ribbon play icon for the default launcher, animated splash screen, About page, TV banner and playback notifications. Existing custom icon selections are preserved.
+
 ## 1.6.2
 
 ### 🎨 Obsidian Glass Redesign (LastWave-Inspired)

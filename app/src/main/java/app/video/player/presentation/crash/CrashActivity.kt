@@ -315,7 +315,7 @@ class CrashActivity : AppCompatActivity() {
                 modifier = Modifier.size(80.dp),
               ) {
                 Icon(
-                  painter = painterResource(R.drawable.ic_launcher_monochrome),
+                  painter = painterResource(R.drawable.ic_horizon_notification),
                   contentDescription = null,
                   modifier = Modifier.padding(18.dp),
                 )

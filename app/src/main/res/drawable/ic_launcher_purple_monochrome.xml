@@ -1,29 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- V&M Player Material You Monochrome: Aura Aperture Disc - 87% Scale -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="512"
-    android:viewportHeight="512">
-
-    <group
-        android:name="aura_aperture_disc"
-        android:pivotX="256"
-        android:pivotY="256"
-        android:scaleX="0.87"
-        android:scaleY="0.87">
-
-        <!-- Outer Dim Aura Ring (Monochrome White at 40% opacity) -->
-        <path
-            android:strokeColor="#FFFFFFFF"
-            android:strokeAlpha="0.4"
-            android:strokeWidth="11"
-            android:pathData="M 256,101 A 155,155 0 1,0 256,411 A 155,155 0 1,0 256,101 Z" />
-
-        <!-- Inner Solid Disc with Negative Space Playhead Cutout (Monochrome White) -->
-        <path
-            android:fillColor="#FFFFFFFF"
-            android:fillType="evenOdd"
-            android:pathData="M 256,144 A 112,112 0 1,0 256,368 A 112,112 0 1,0 256,144 Z M 222,191 L 325,256 L 222,321 Z" />
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="2160" android:viewportHeight="2160">
+    <group android:name="logo_main" android:pivotX="545" android:pivotY="821"
+        android:translateX="535" android:translateY="259">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M200 621 L200 433 C200 319 316 257 410 317 L850 608 C917 668 895 772 830 820 L410 542 C325 491 218 543 200 621 Z M200 621 C216 550 310 498 395 536 L395 1027 L200 1136 Z M202 1239 L830 820 C894 777 918 673 850 608 L1006 711 C1084 765 1080 882 1008 931 L411 1326 C330 1378 217 1332 202 1239 Z" />
     </group>
 </vector>

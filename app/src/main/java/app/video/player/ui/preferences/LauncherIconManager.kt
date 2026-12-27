@@ -201,7 +201,7 @@ internal class LauncherIcon(
       "app.video.player.IconWallpaperBlack",
     )
 
-    /** Default app icon: Black background with Aura Aperture Disc (Gradient mark in Acid Lime). */
+    /** Default app icon: Blue Ribbon. Keep the original alias key for installed apps. */
     val Default: LauncherIcon = entries.first { it.background == IconBackground.Black && it.mark == IconMark.Gradient }
 
     fun of(background: IconBackground, mark: IconMark): LauncherIcon? =
