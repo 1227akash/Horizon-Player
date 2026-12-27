@@ -242,6 +242,20 @@ class MediaPlaybackService :
 
     // In-app full player transport. It shares the detached owner's queue handling, notification
     // updates and forced state saves, exactly like the notification and media-session controls.
+    // UI buttons already run on the service main thread. Avoid a startService round trip
+    // when this process owns playback. Returning false permits the cold-service fallback.
+    internal fun dispatchMiniTransport(action: String): Boolean {
+      val owner = activeInstance ?: return false
+      if (!owner.foregroundReady || !owner.canHandleTransportAction()) return false
+      when (action) {
+        ACTION_NOTIFICATION_PLAY_PAUSE -> owner.togglePlaybackFromNotification()
+        ACTION_NOTIFICATION_NEXT -> owner.playNextFromSession()
+        ACTION_NOTIFICATION_PREVIOUS -> owner.playPreviousFromSession()
+        else -> return false
+      }
+      return true
+    }
+
     internal fun skipToNextFromApp(): Boolean = activeInstance?.playNextFromSession() == true
 
     internal fun skipToPreviousFromApp() {
@@ -1396,10 +1410,18 @@ class MediaPlaybackService :
       ?.toLong()
       ?: item.stableId.hashCode().toLong()
 
+  private var transportRefresh: Job? = null
+
   private fun refreshTransportControls() {
     updateMediaSessionPlaybackState()
-    updateNotification()
-    MediaPlayerWidget.requestUpdate(this)
+    if (transportRefresh?.isActive == true) return
+    transportRefresh = serviceScope.launch {
+      // Publish the latest state after the input frame, coalescing consecutive toggles.
+      kotlinx.coroutines.delay(18L)
+      if (!foregroundReady || mpvAccessReleased) return@launch
+      updateNotification()
+      MediaPlayerWidget.requestUpdate(this@MediaPlaybackService)
+    }
   }
 
   private fun togglePlaybackFromNotification() {

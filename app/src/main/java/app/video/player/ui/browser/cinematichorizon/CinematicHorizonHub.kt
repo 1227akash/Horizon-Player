@@ -169,6 +169,7 @@ import app.video.player.ui.icons.Icon
 import app.video.player.utils.history.RecentlyPlayedOps
 import app.video.player.utils.sort.SortUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -386,6 +387,7 @@ private fun MiniEqualizerBadge(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DualHorizonHeader(
+  showHomeFilters: Boolean = false,
   videosWithInfo: List<VideoWithPlaybackInfo>,
   recentlyPlayedFilePath: String?,
   onPlayMedia: (Video, Double?, List<Video>?) -> Unit,
@@ -408,7 +410,7 @@ fun DualHorizonHeader(
   var videoToDelete by remember { mutableStateOf<Video?>(null) }
 
   val recentlyPlayedRepo = koinInject<RecentlyPlayedRepository>()
-  val recentEntities by recentlyPlayedRepo.observeRecentlyPlayed(limit = 50).collectAsState(initial = emptyList())
+  val recentEntities by remember(recentlyPlayedRepo) { recentlyPlayedRepo.observeRecentlyPlayed(limit = 50) }.collectAsState(initial = emptyList())
   val browserPreferences = koinInject<BrowserPreferences>()
   val showVideoRail by browserPreferences.dualHorizonShowVideoRail.collectAsState()
   val showAudioPulsing by browserPreferences.dualHorizonShowAudioPulsing.collectAsState()
@@ -533,6 +535,7 @@ fun DualHorizonHeader(
   }
 
   // 3. Recently Played: Show recent 10 files (audio + video combined, applying video duration cut-out)
+  val itemsByPath = remember(videosWithInfo) { videosWithInfo.associateBy { it.video.path } }
   val recentlyPlayedItems = remember(
     videosWithInfo,
     recentEntities,
@@ -540,7 +543,6 @@ fun DualHorizonHeader(
     livePlayingMediaItem,
     minVideoDurationMs,
   ) {
-    val itemsByPath = videosWithInfo.associateBy { it.video.path }
     val result = mutableListOf<VideoWithPlaybackInfo>()
     val addedPaths = mutableSetOf<String>()
 
@@ -601,35 +603,43 @@ fun DualHorizonHeader(
     } else null)
     ?: recentEntities.firstNotNullOfOrNull { entity ->
       val p = entity.filePath
-      sortedAudioByTitle.firstOrNull { it.video.path == p || it.video.uri.toString() == p }
+      itemsByPath[p]?.takeIf { it.video.isAudio } ?: if (p.startsWith("content:")) allAudioItems.firstOrNull { it.video.uri.toString() == p } else null
     }
     ?: recentlyPlayedItems.firstOrNull { it.video.isAudio }
     ?: sortedAudioByTitle.firstOrNull { (it.progressPercentage ?: 0f) > 0f }
     ?: sortedAudioByTitle.firstOrNull()
 
+  val pendingAudio = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
   fun playAudioInBackground(targetVideo: Video, startPos: Double?) {
     rememberedAudioPath = targetVideo.path
     browserPreferences.lastPlayedAudioPath.set(targetVideo.path)
+    pendingAudio[0]?.cancel()
     if (MediaUtils.shouldPlayInMiniPlayerOnly(isAudio = true) && PlaybackSession.isInitialized) {
-      val audioQueue = sortedAudioByTitle.map { item ->
-        val v = item.video
-        val cachedArt = v.artworkUrl ?: onlineMusicArtworkRepository.getCachedArtworkFile(v)?.let { Uri.fromFile(it).toString() }
-        PlaybackItem.fromUri(
-          uri = v.uri.toString(),
-          stableId = if (app.video.player.BuildConfig.SCOPED_STORAGE_ONLY && v.uri.scheme == "content") {
-            videoPlaybackIdentifiers(v).first()
-          } else PlaybackIdentity.forLocalPath(v.path),
-          title = if (v.title.isNotBlank()) v.title else FileTypeUtils.stripExtension(v.displayName),
-          artist = v.artist,
-          mimeType = v.mimeType.ifBlank { "audio/*" },
-          artworkUri = cachedArt,
-          durationSeconds = (v.duration / 1000L).toInt().takeIf { it > 0 },
-          videoWidth = v.width,
-          videoHeight = v.height,
-        )
+      pendingAudio[0] = coroutineScope.launch {
+        val (queue, index) = withContext(Dispatchers.IO) {
+          val audioQueue = sortedAudioByTitle.map { item ->
+            ensureActive()
+            val v = item.video
+            val cachedArt = v.artworkUrl ?: onlineMusicArtworkRepository.getCachedArtworkFile(v)?.let { Uri.fromFile(it).toString() }
+            PlaybackItem.fromUri(
+              uri = v.uri.toString(),
+              stableId = if (app.video.player.BuildConfig.SCOPED_STORAGE_ONLY && v.uri.scheme == "content") {
+                videoPlaybackIdentifiers(v).first()
+              } else PlaybackIdentity.forLocalPath(v.path),
+              title = if (v.title.isNotBlank()) v.title else FileTypeUtils.stripExtension(v.displayName),
+              artist = v.artist,
+              mimeType = v.mimeType.ifBlank { "audio/*" },
+              artworkUri = cachedArt,
+              durationSeconds = (v.duration / 1000L).toInt().takeIf { it > 0 },
+              videoWidth = v.width,
+              videoHeight = v.height,
+            )
+          }
+          val targetIdx = sortedAudioByTitle.indexOfFirst { it.video.path == targetVideo.path }.coerceAtLeast(0)
+          audioQueue to targetIdx
+        }
+        MediaUtils.playInMiniPlayer(context, queue, index, startPositionSeconds = startPos?.takeIf { it > 0.0 })
       }
-      val targetIdx = sortedAudioByTitle.indexOfFirst { it.video.path == targetVideo.path }.coerceAtLeast(0)
-      MediaUtils.playInMiniPlayer(context, audioQueue, targetIdx, startPositionSeconds = startPos?.takeIf { it > 0.0 })
     } else {
       onPlayMedia(targetVideo, startPos, sortedAudioByTitle.map { it.video })
     }
@@ -643,6 +653,8 @@ fun DualHorizonHeader(
     ?: videoItems.firstOrNull()
 
   CinematicHorizonContent(
+    showHomeFilters = showHomeFilters,
+    recentItems = recentlyPlayedItems,
     modifier = modifier,
     videoItems = videoItems,
     sortedAudioByTitle = sortedAudioByTitle,
@@ -759,6 +771,8 @@ fun DualHorizonHeader(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CinematicHorizonContent(
+  showHomeFilters: Boolean,
+  recentItems: List<VideoWithPlaybackInfo>,
   modifier: Modifier = Modifier,
   videoItems: List<VideoWithPlaybackInfo>,
   sortedAudioByTitle: List<VideoWithPlaybackInfo>,
@@ -792,7 +806,7 @@ private fun CinematicHorizonContent(
   val isTablet = configuration.smallestScreenWidthDp >= 600
 
   val landscapeHeroHeight = if (isTablet) (250f * spotlightScale.coerceIn(0.7f, 1.3f)).dp else (236f * spotlightScale.coerceIn(0.7f, 1.3f)).dp
-  val portraitHeroHeight = (290f * spotlightScale.coerceIn(0.7f, 1.3f)).dp
+  val portraitHeroHeight = (224f * spotlightScale.coerceIn(0.7f, 1.3f)).dp
 
   val hasDualHeroLandscape = isLandscape && showSpotlight && spotlightItem != null && showAudioPulsing && heroToDisplay != null
 
@@ -887,6 +901,7 @@ private fun CinematicHorizonContent(
       },
       onPrevious = {
         if (isCurrentlyInSession) {
+          if (PlaybackSession.hasPrevious() && MediaPlaybackService.dispatchMiniTransport(MediaPlaybackService.ACTION_NOTIFICATION_PREVIOUS)) return@HeroSpotlightCard
           val prev = PlaybackSession.playPrevious()
           if (prev == null && sortedAudioByTitle.isNotEmpty()) {
             val currIdx = sortedAudioByTitle.indexOfFirst { matchesPlaybackItem(it.video, currentSessionItem) }
@@ -903,14 +918,16 @@ private fun CinematicHorizonContent(
       },
       onPlayPause = {
         if (isCurrentlyInSession) {
-          val currentPaused = PlaybackSession.propBoolean["pause"].value ?: false
-          PlaybackSession.setPropertyBoolean("pause", !currentPaused)
+          if (!MediaPlaybackService.dispatchMiniTransport(MediaPlaybackService.ACTION_NOTIFICATION_PLAY_PAUSE)) {
+            PlaybackSession.setPropertyBoolean("pause", PlaybackSession.propBoolean["pause"].value != true)
+          }
         } else {
           playAudioInBackground(heroToDisplay.video, resolveAudioResumePos().takeIf { it > 0.0 })
         }
       },
       onNext = {
         if (isCurrentlyInSession) {
+          if (PlaybackSession.hasNext() && MediaPlaybackService.dispatchMiniTransport(MediaPlaybackService.ACTION_NOTIFICATION_NEXT)) return@HeroSpotlightCard
           val next = PlaybackSession.playNext()
           if (next == null && sortedAudioByTitle.isNotEmpty()) {
             val currIdx = sortedAudioByTitle.indexOfFirst { matchesPlaybackItem(it.video, currentSessionItem) }
@@ -937,11 +954,10 @@ private fun CinematicHorizonContent(
       .padding(bottom = 16.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
-    HomeGreetingBanner(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp),
-    )
+    if (showHomeFilters && onFilterSelected != null) {
+      HomeCategories(onFilterSelected)
+    }
+    HomeGreetingBanner(Modifier.fillMaxWidth().padding(horizontal = 20.dp))
 
     // 0. Panoramic Spotlight Hero Box / Landscape Dual Hero Single Row
     if (hasDualHeroLandscape) {
@@ -1008,6 +1024,24 @@ private fun CinematicHorizonContent(
       }
     }
 
+    if (showVideoRail || showMusicRail) {
+      val shortcuts = remember(recentItems, showMusicRail, showVideoRail, videoItems, sortedAudioByTitle) {
+        val history = recentItems.filter { if (it.video.isAudio) showMusicRail else showVideoRail }
+        history.ifEmpty {
+          (if (showMusicRail) sortedAudioByTitle.take(4) else emptyList()) +
+            (if (showVideoRail) videoItems.take(4) else emptyList())
+        }
+      }
+      if (shortcuts.isNotEmpty()) {
+        HomeQuickAccess(shortcuts) { item ->
+          val v = item.video
+          val seconds = if (item.isWatched) 0.0 else item.timeRemaining?.let { (v.duration / 1000L - it).coerceAtLeast(0L).toDouble() }
+            ?: ((item.progressPercentage ?: 0f) * v.duration / 1000.0)
+          if (v.isAudio) playAudioInBackground(v, seconds.takeIf { it > 0.0 })
+          else onPlayMedia(v, seconds.takeIf { it > 0.0 }, videoItems.map { it.video })
+        }
+      }
+    }
     // Reorderable sections identical to BentoFusion
     val defaults = listOf("VIDEO", "PULSING", "MUSIC")
     val orderedSections = remember(sectionOrder) {
@@ -1964,25 +1998,26 @@ private fun HeroSpotlightBox(
     }
   }
 
+  val openMedia: () -> Unit = {
+    if (isCurrentlyInSession && PlaybackSession.isInitialized) {
+      val intent = Intent(context, PlayerActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+      }
+      try {
+        context.startActivity(intent)
+      } catch (_: Exception) {
+        onPlayMedia(video, resumePos.takeIf { it > 0.0 }, videoItems.map { it.video })
+      }
+    } else {
+      onPlayMedia(video, resumePos.takeIf { it > 0.0 }, videoItems.map { it.video })
+    }
+  }
   Box(
     modifier = modifier
       .height(cardHeight)
       .clip(RoundedCornerShape(28.dp))
       .combinedClickable(
-        onClick = {
-          if (isCurrentlyInSession && PlaybackSession.isInitialized) {
-            val intent = Intent(context, PlayerActivity::class.java).apply {
-              flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            try {
-              context.startActivity(intent)
-            } catch (_: Exception) {
-              onPlayMedia(video, resumePos.takeIf { it > 0.0 }, videoItems.map { it.video })
-            }
-          } else {
-            onPlayMedia(video, resumePos.takeIf { it > 0.0 }, videoItems.map { it.video })
-          }
-        },
+        onClick = openMedia,
         onLongClick = {
           haptics.performHapticFeedback(HapticFeedbackType.LongPress)
           onVideoAction(video)
@@ -2024,15 +2059,13 @@ private fun HeroSpotlightBox(
         ),
     )
 
-    // Top Glass Tag
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(16.dp),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
+    Surface(
+      modifier = Modifier.align(Alignment.TopStart).padding(18.dp),
+      shape = CircleShape, color = Color(0x70434C61),
     ) {
-      // Top status pill removed; only movie title, badges, and seekbar are shown.
+      Text(if (progress > 0f) "✦  CONTINUE PLAYING" else "✦  MADE FOR YOU",
+        color = Color(0xFFDFE6FF), fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 1.1.sp,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
     }
 
     // Bottom Hero Info & Seekbar (Concept 1: Premier Cinema with Smart Media Badges & Depth Typography)
@@ -2129,11 +2162,20 @@ private fun HeroSpotlightBox(
         overflow = TextOverflow.Ellipsis,
       )
 
+      if (progress <= 0f || heroSpotlightSeekbarStyle == HeroSpotlightSeekbarStyle.Disabled) {
+        Button(onClick = openMedia, shape = CircleShape,
+          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC7D5FC), contentColor = Color(0xFF253454))) {
+          Icon(imageVector = Icons.RoundedFilled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text(stringResource(R.string.ui_play), fontWeight = FontWeight.Bold)
+        }
+      }
       // Seekbar Placed Directly Below Media Title
       if (progress > 0f) {
         when (heroSpotlightSeekbarStyle) {
           HeroSpotlightSeekbarStyle.TimestampPill -> {
             Surface(
+              onClick = openMedia,
               modifier = Modifier.padding(top = 4.dp),
               shape = CircleShape,
               color = Color.Black.copy(alpha = 0.55f),
@@ -2282,8 +2324,9 @@ private fun HeroSpotlightCard(
   val remainingFormatted = "-${VideoScanUtils.formatDuration(remainingSec * 1000L)}"
 
 
-  val infiniteTransition = rememberInfiniteTransition(label = "bentoPulse")
-  val pulseScaleState = infiniteTransition.animateFloat(
+  val pulsePaused by PlaybackSession.propBoolean["pause"].collectAsState()
+  val animatePulse = isAudio && isCurrentlyPlayingInSession && pulsePaused == false && !AppMotion.shouldReduceMotion()
+  val pulseScaleState: androidx.compose.runtime.State<Float> = if (animatePulse) rememberInfiniteTransition(label = "bentoPulse").animateFloat(
     initialValue = 0.85f,
     targetValue = 1.25f,
     animationSpec = infiniteRepeatable(
@@ -2291,7 +2334,7 @@ private fun HeroSpotlightCard(
       repeatMode = RepeatMode.Reverse,
     ),
     label = "pulseScale",
-  )
+  ) else remember { mutableFloatStateOf(1f) }
 
   val haptics = LocalHapticFeedback.current
   val density = LocalDensity.current
@@ -2717,21 +2760,6 @@ private fun HeroSpotlightCard(
                 if (isAudio) {
                   val isPaused by PlaybackSession.propBoolean["pause"].collectAsState()
                   val isPlaying = isCurrentlyPlayingInSession && (isPaused == false)
-                  val targetProgress = if (isCurrentlyPlayingInSession && totalSec > 0L && livePositionSec != null) {
-                    (livePositionSec!!.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f)
-                  } else if (progress > 0f) {
-                    progress
-                  } else {
-                    0f
-                  }
-
-                  val animatedProgress by animateFloatAsState(
-                    targetValue = targetProgress,
-                    animationSpec = if (isPlaying) tween(durationMillis = 1000, easing = LinearEasing) else spring(),
-                    label = "audioPulsingProgress",
-                  )
-                  val currentProgress = if (isPlaying) animatedProgress else targetProgress
-
                   Row(
                     modifier = Modifier
                       .fillMaxWidth()
@@ -3998,30 +4026,31 @@ private fun BentoMediaThumbnail(
   modifier: Modifier = Modifier,
   showPlayOverlay: Boolean = true,
   highDefinition: Boolean = false,
+  compact: Boolean = false,
 ) {
   val thumbnailRepository = koinInject<ThumbnailRepository>()
   val density = LocalDensity.current
   val isAudio = video.isAudio
   val thumbWidthPx = with(density) {
-    if (highDefinition) {
-      if (isAudio) 640.dp.roundToPx() else 960.dp.roundToPx()
+    if (compact) 116.dp.roundToPx().coerceAtMost(480) else if (highDefinition) {
+      if (isAudio) 640.dp.roundToPx().coerceAtMost(1200) else 960.dp.roundToPx().coerceAtMost(1600)
     } else {
       (if (isAudio) 328.dp else 432.dp).roundToPx()
     }
   }
   val thumbHeightPx = with(density) {
-    if (highDefinition) {
-      if (isAudio) 640.dp.roundToPx() else 540.dp.roundToPx()
+    if (compact) 116.dp.roundToPx().coerceAtMost(480) else if (highDefinition) {
+      if (isAudio) 640.dp.roundToPx().coerceAtMost(1200) else 540.dp.roundToPx().coerceAtMost(900)
     } else {
       (if (isAudio) 372.dp else 244.dp).roundToPx()
     }
   }
 
-  var thumbnail by remember(video.path, highDefinition) {
+  var thumbnail by remember(video.path, thumbWidthPx, thumbHeightPx) {
     mutableStateOf<Bitmap?>(thumbnailRepository.peekThumbnailFromMemory(video, thumbWidthPx, thumbHeightPx))
   }
 
-  LaunchedEffect(video.path, highDefinition) {
+  LaunchedEffect(video.path, thumbWidthPx, thumbHeightPx) {
     if (thumbnail == null) {
       val loaded = thumbnailRepository.getThumbnail(video, thumbWidthPx, thumbHeightPx)
       if (loaded != null) thumbnail = loaded
@@ -4042,7 +4071,7 @@ private fun BentoMediaThumbnail(
       val targetAspect = if (video.isAudio) (164f / 186f) else 16f / 9f
       val bmpAspect = bmp.width.toFloat() / bmp.height.toFloat()
       val aspectMismatch = kotlin.math.abs(bmpAspect - targetAspect) > 0.20f || (!video.isAudio && bmp.height > bmp.width * 1.05f)
-      if (aspectMismatch) {
+      if (aspectMismatch && !compact) {
         Image(
           bitmap = bmp.asImageBitmap(),
           contentDescription = null,
@@ -4107,3 +4136,61 @@ private fun BentoMediaThumbnail(
   }
 }
 
+
+@Composable
+private fun HomeCategories(onSelect: (MediaLibraryType) -> Unit) {
+  val colors = MaterialTheme.colorScheme
+  Row(
+    Modifier.fillMaxWidth().padding(horizontal = 14.dp).clip(CircleShape)
+      .background(colors.surfaceContainerLow).padding(4.dp),
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    listOf(MediaLibraryType.All, MediaLibraryType.Video, MediaLibraryType.Audio).forEach { type ->
+      val selected = type == MediaLibraryType.All
+      val title = when (type) {
+        MediaLibraryType.All -> R.string.ui_all_media
+        MediaLibraryType.Audio -> R.string.ui_music
+        MediaLibraryType.Video -> R.string.ui_videos
+      }
+      Surface(
+        modifier = Modifier.weight(1f), onClick = { onSelect(type) }, shape = CircleShape,
+        color = if (selected) colors.primaryContainer else Color.Transparent,
+        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+      ) {
+        Box(Modifier.padding(horizontal = 4.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+          Text(stringResource(title), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun HomeQuickAccess(items: List<VideoWithPlaybackInfo>, play: (VideoWithPlaybackInfo) -> Unit) {
+  val colors = MaterialTheme.colorScheme
+  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Text("Quick access", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge,
+      fontWeight = FontWeight.Bold, color = colors.onSurface)
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      items(items, key = { it.video.path }, contentType = { "home_shortcut" }) { entry ->
+        val video = entry.video
+        val tint = if (video.isAudio) colors.tertiaryContainer else colors.primaryContainer
+        val ink = if (video.isAudio) colors.onTertiaryContainer else colors.onPrimaryContainer
+        Column(Modifier.width(136.dp).clip(RoundedCornerShape(20.dp)).background(tint)
+          .clickable { play(entry) }.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
+            BentoMediaThumbnail(video, Modifier.fillMaxSize(), showPlayOverlay = false, compact = true)
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x60000000)))))
+            Icon(imageVector = Icons.RoundedFilled.PlayArrow, contentDescription = stringResource(R.string.ui_play),
+              tint = Color.White, modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                .size(32.dp).clip(CircleShape).background(Color(0x880A0A12)).padding(5.dp))
+          }
+          Text(video.title.ifBlank { FileTypeUtils.stripExtension(video.displayName) }, color = ink,
+            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+      }
+    }
+  }
+}

@@ -2,6 +2,13 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
+## 1.7.1
+
+- Home now features a large time-aware greeting, date, category shortcuts, a play or resume card and Quick access.
+- The music sheet settles at the mini player position. Press feedback is quicker and follows Reduce Motion.
+- Music queues and artwork lookup run away from the UI thread. The mini player can control an active service directly.
+- The browser and player request the highest supported display rate at the current resolution. Actual frame rates depend on the device and system settings.
+
 ## 1.7.0
 
 - Open Music → Feed for a time-based greeting, a library shuffle, artist spotlight and shelves based on your listening history.

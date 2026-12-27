@@ -10,33 +10,19 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.video.player.preferences.AppearancePreferences
@@ -44,15 +30,9 @@ import app.video.player.preferences.preference.collectAsState
 import app.video.player.ui.background.FestivalDates
 import app.video.player.ui.icons.Icon
 import app.video.player.ui.icons.Icons
-import app.video.player.ui.liquidglass.rememberSurfaceBorderScale
-import app.video.player.ui.liquidglass.rememberSurfaceInterfaceStyle
-import app.video.player.ui.liquidglass.rememberSurfaceIsDark
-import app.video.player.ui.liquidglass.styledBorderStroke
-import app.video.player.ui.liquidglass.styledSolidBackground
 import app.video.player.ui.theme.AppMotion
 import org.koin.compose.koinInject
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.MonthDay
 
 private data class HomeFestivalWish(
@@ -171,153 +151,55 @@ private object IndianFestivalCalendar {
   }
 }
 
-private data class TimeGreeting(
-  val id: String,
-  val title: String,
-  val subtitle: String,
-  val emoji: String,
-)
+internal fun greetingAt(hour: Int): String = when (hour) {
+  in 5..11 -> "Good morning"
+  in 12..16 -> "Good afternoon"
+  else -> "Good evening"
+}
 
-private fun currentTimeGreeting(hour: Int = LocalTime.now().hour): TimeGreeting =
-  when (hour) {
-    in 5..11 -> TimeGreeting("morning", "Good Morning", "Start your day with great media", "\u2600\uFE0F")
-    in 12..16 -> TimeGreeting("afternoon", "Good Afternoon", "Hope you're having a great day", "\uD83C\uDF24\uFE0F")
-    in 17..20 -> TimeGreeting("evening", "Good Evening", "Time to unwind & enjoy", "\uD83C\uDF06")
-    else -> TimeGreeting("night", "Good Night", "Relax with music or a movie", "\uD83C\uDF19")
-  }
-
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun HomeGreetingBanner(
-  modifier: Modifier = Modifier,
-) {
-  val appearancePreferences = koinInject<AppearancePreferences>()
-  val showDaily by appearancePreferences.showDailyGreeting.collectAsState()
-  val showFestival by appearancePreferences.showIndianFestivalWishes.collectAsState()
-  val dismissedKey by appearancePreferences.dismissedGreetingKey.collectAsState()
-  val borderScale = rememberSurfaceBorderScale()
-  val reducedMotion = AppMotion.shouldReduceMotion()
-
-  val today = remember { LocalDate.now() }
-  val timeGreeting = remember { currentTimeGreeting() }
-  val festivalWish = remember(today) { IndianFestivalCalendar.todayWish(today) }
-
-  val activeFestival = if (showFestival) festivalWish else null
-  val activeDaily = if (showDaily) timeGreeting else null
-
-  val dismissKey =
-    when {
-      activeFestival != null -> "${today}:${activeFestival.id}"
-      activeDaily != null -> "${today}:daily"
-      else -> ""
+fun HomeGreetingBanner(modifier: Modifier = Modifier) {
+  val preferences = koinInject<AppearancePreferences>()
+  val daily by preferences.showDailyGreeting.collectAsState()
+  val festivals by preferences.showIndianFestivalWishes.collectAsState()
+  val dismissed by preferences.dismissedGreetingKey.collectAsState()
+  val reduced = AppMotion.shouldReduceMotion()
+  val now by androidx.compose.runtime.produceState(java.time.LocalDateTime.now()) {
+    while (true) {
+      value = java.time.LocalDateTime.now()
+      kotlinx.coroutines.delay((60L - value.second) * 1000L)
     }
-
-  val shouldShow = dismissKey.isNotEmpty() && dismissedKey != dismissKey
-
+  }
+  val date = now.toLocalDate()
+  val wish = remember(date, festivals) { if (festivals) IndianFestivalCalendar.todayWish(date) else null }
+  val key = "$date:${wish?.id ?: "daily"}"
+  val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+  val dateLabel = remember(date, locale) {
+    date.format(java.time.format.DateTimeFormatter.ofPattern("EEEE, MMMM d", locale)).uppercase(locale)
+  }
   AnimatedVisibility(
-    visible = shouldShow,
-    enter = if (reducedMotion) fadeIn(tween(0)) else fadeIn(tween(220)) + expandVertically(tween(240)),
-    exit = if (reducedMotion) fadeOut(tween(0)) else fadeOut(tween(160)) + shrinkVertically(tween(200)),
+    visible = (daily || wish != null) && dismissed != key,
+    enter = if (reduced) fadeIn(tween(0)) else fadeIn(tween(170)) + expandVertically(tween(190)),
+    exit = if (reduced) fadeOut(tween(0)) else fadeOut(tween(120)) + shrinkVertically(tween(180)),
   ) {
-    val accent = activeFestival?.accentColor ?: MaterialTheme.colorScheme.primary
-    val primary = MaterialTheme.colorScheme.primary
-    val emoji = activeFestival?.emoji ?: activeDaily?.emoji.orEmpty()
-    val title = activeFestival?.title ?: activeDaily?.title.orEmpty()
-    val subtitle =
-      when {
-        activeFestival != null && activeDaily != null -> "${activeDaily.title} • ${activeFestival.subtitle}"
-        activeFestival != null -> activeFestival.subtitle
-        else -> activeDaily?.subtitle.orEmpty()
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(
+          text = if (daily) greetingAt(now.hour) else wish?.title.orEmpty(),
+          style = MaterialTheme.typography.headlineLarge,
+          color = MaterialTheme.colorScheme.onSurface, fontSize = 32.sp,
+          fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.9).sp,
+        )
+        Text(dateLabel, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .84f),
+          style = MaterialTheme.typography.labelMedium, fontSize = 11.sp, letterSpacing = 1.65.sp)
+        if (wish != null) {
+          Text(wish.emoji + " " + if (daily) wish.title else wish.subtitle,
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        }
       }
-    val shape = RoundedCornerShape(20.dp)
-    val bgBrush = remember(accent, primary) {
-      Brush.horizontalGradient(
-        colors = listOf(
-          accent.copy(alpha = 0.20f),
-          primary.copy(alpha = 0.12f),
-        ),
-      )
-    }
-
-    val interfaceStyle = rememberSurfaceInterfaceStyle()
-    val isDark = rememberSurfaceIsDark()
-    val bannerColor = interfaceStyle.styledSolidBackground(
-      isDark = isDark,
-      fallbackColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f),
-    )
-    val bannerBorder = interfaceStyle.styledBorderStroke(isDark, borderScale)
-      ?: if (borderScale > 0f && interfaceStyle != app.video.player.preferences.SurfaceInterfaceStyle.MaterialExpressive) {
-        BorderStroke(0.85.dp, accent.copy(alpha = 0.30f * borderScale))
-      } else {
-        null
-      }
-    Surface(
-      modifier = modifier,
-      shape = shape,
-      color = bannerColor,
-      border = bannerBorder,
-    ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .background(bgBrush)
-          .padding(start = 12.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Box(
-          modifier = Modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .background(accent.copy(alpha = 0.18f)),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            text = emoji,
-            fontSize = 18.sp,
-          )
-        }
-
-        Column(
-          modifier = Modifier.weight(1f),
-          verticalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
-          Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.ExtraBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-          )
-          Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-          )
-        }
-
-        Box(
-          modifier = Modifier
-            .size(28.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
-            .clickable { appearancePreferences.dismissedGreetingKey.set(dismissKey) },
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = Icons.RoundedFilled.Close,
-            contentDescription = "Hide greeting for today",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(15.dp),
-          )
-        }
+      androidx.compose.material3.IconButton(onClick = { preferences.dismissedGreetingKey.set(key) }) {
+        Icon(imageVector = Icons.RoundedFilled.Close, contentDescription = "Hide greeting for today",
+          tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .6f), modifier = Modifier.size(17.dp))
       }
     }
   }

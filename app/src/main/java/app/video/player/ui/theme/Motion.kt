@@ -102,8 +102,8 @@ object AppMotion {
     if (reduceMotion) {
       EnterTransition.None togetherWith ExitTransition.None
     } else {
-      (fadeIn(tween(160)) + scaleIn(noBounce(700f), initialScale = 0.78f)) togetherWith
-        (fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.92f))
+      (fadeIn(tween(110)) + scaleIn(noBounce(950f), initialScale = 0.78f)) togetherWith
+        (fadeOut(tween(80)) + scaleOut(tween(80), targetScale = 0.92f))
     }
 
   val ReducedAlpha: SpringSpec<Float> = noBounce(stiffness = Spring.StiffnessMedium)
@@ -120,8 +120,8 @@ object AppMotion {
 
   /** Spatial animations — can overshoot for expressive feel. */
   object Spatial {
-    val Press = tween<Float>(durationMillis = 90, easing = AppMotion.EnterEasing)
-    val Release: SpringSpec<Float> = AppMotion.noBounce(stiffness = 700f)
+    val Press = tween<Float>(durationMillis = 64, easing = AppMotion.EnterEasing)
+    val Release: SpringSpec<Float> = AppMotion.noBounce(stiffness = 960f)
     val ExpressiveDefault: SpringSpec<Float> = spring(dampingRatio = 0.8f, stiffness = 380f)
     val ExpressiveFast: SpringSpec<Float> = spring(dampingRatio = 0.6f, stiffness = 800f)
     val ExpressiveSlow: SpringSpec<Float> = spring(dampingRatio = 0.8f, stiffness = 200f)

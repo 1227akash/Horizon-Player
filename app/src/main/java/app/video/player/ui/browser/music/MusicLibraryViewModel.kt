@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -358,100 +360,76 @@ class MusicLibraryViewModel : ViewModel(), KoinComponent {
     _selectedArtist.value = artist
   }
 
+  private var preparePlayback: Job? = null
+
   fun playSong(context: Context, song: MusicSong, songList: List<MusicSong> = _songs.value) {
     if (songList.isEmpty()) return
     SongPlayCountTracker.recordPlay(context, song.path)
-    val index = songList.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-
-    val onlineMusicRepo = runCatching {
-      org.koin.java.KoinJavaComponent.get<app.video.player.domain.thumbnail.OnlineMusicArtworkRepository>(
-        app.video.player.domain.thumbnail.OnlineMusicArtworkRepository::class.java,
-      )
-    }.getOrNull()
-
-    val queueItems = songList.map { item ->
-      val cachedArt = item.albumArtUri?.toString() ?: onlineMusicRepo?.getCachedArtworkFile(item.path, item.title, item.artist)?.let { Uri.fromFile(it).toString() }
-      PlaybackItem.fromUri(
-        uri = item.uri.toString(),
-        title = item.title,
-        artist = item.artist,
-        mimeType = "audio/*",
-        artworkUri = cachedArt,
-        durationSeconds = (item.durationMs / 1000L).toInt().takeIf { it > 0 },
-      )
-    }
-    if (MediaUtils.shouldPlayInMiniPlayerOnly(isAudio = true)) {
-      MediaUtils.playInMiniPlayer(context, queueItems, index)
-      return
-    }
-
-    val launchToken = PreparedPlaybackLaunchStore.stage(
-      items = queueItems,
-      currentIndex = index,
-      isExplicitQueue = true,
-    )
-
-    val intent = Intent(Intent.ACTION_VIEW, song.uri).apply {
-      setClass(context, PlayerActivity::class.java)
-      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-      putExtra("internal_launch", true)
-      putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_QUEUE, true)
-      putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_TOKEN, launchToken)
-      putExtra("playlist_index", index)
-      putExtra("launch_source", "music_library")
-      putExtra("media_library_audio", true)
-      putExtra("is_audio", true)
-      putExtra("title", song.title)
-    }
-    MediaUtils.startPlayerActivity(context, intent, isAudio = true)
+    prepareQueue(context, songList, song, false)
   }
 
   fun playAllSongs(context: Context, songsToPlay: List<MusicSong>, shuffle: Boolean = false) {
-    if (songsToPlay.isEmpty()) return
-    val list = if (shuffle) songsToPlay.shuffled() else songsToPlay
-    val firstSong = list.first()
+    if (songsToPlay.isNotEmpty()) prepareQueue(context, songsToPlay, null, shuffle)
+  }
 
-    val onlineMusicRepo = runCatching {
-      org.koin.java.KoinJavaComponent.get<app.video.player.domain.thumbnail.OnlineMusicArtworkRepository>(
-        app.video.player.domain.thumbnail.OnlineMusicArtworkRepository::class.java,
+  private fun prepareQueue(context: Context, songs: List<MusicSong>, selected: MusicSong?, shuffle: Boolean) {
+    preparePlayback?.cancel()
+    preparePlayback = viewModelScope.launch {
+      val (queueItems, index, song) = withContext(Dispatchers.IO) {
+        val list = if (shuffle) songs.shuffled() else songs
+        val selectedIndex = if (selected == null) 0 else list.indexOfFirst { it.id == selected.id }
+        if (selectedIndex < 0) return@withContext null
+        val onlineMusicRepo = runCatching {
+          org.koin.java.KoinJavaComponent.get<app.video.player.domain.thumbnail.OnlineMusicArtworkRepository>(
+            app.video.player.domain.thumbnail.OnlineMusicArtworkRepository::class.java,
+          )
+        }.getOrNull()
+
+        val entries = list.map { item ->
+          ensureActive()
+          val cachedArt = item.albumArtUri?.toString() ?: onlineMusicRepo?.getCachedArtworkFile(item.path, item.title, item.artist)?.let { Uri.fromFile(it).toString() }
+          PlaybackItem.fromUri(
+            uri = item.uri.toString(),
+            title = item.title,
+            artist = item.artist,
+            mimeType = "audio/*",
+            artworkUri = cachedArt,
+            durationSeconds = (item.durationMs / 1000L).toInt().takeIf { it > 0 },
+          )
+        }
+        Triple(entries, selectedIndex, list[selectedIndex])
+      } ?: return@launch
+      if (context is android.app.Activity && (context.isFinishing || context.isDestroyed)) return@launch
+      val source = when {
+        selected != null -> "music_library"
+        shuffle -> "music_shuffle"
+        else -> "music_play_all"
+      }
+      if (MediaUtils.shouldPlayInMiniPlayerOnly(isAudio = true)) {
+        MediaUtils.playInMiniPlayer(context, queueItems, index)
+        return@launch
+      }
+
+      val launchToken = PreparedPlaybackLaunchStore.stage(
+        items = queueItems,
+        currentIndex = index,
+        isExplicitQueue = true,
       )
-    }.getOrNull()
 
-    val queueItems = list.map { item ->
-      val cachedArt = item.albumArtUri?.toString() ?: onlineMusicRepo?.getCachedArtworkFile(item.path, item.title, item.artist)?.let { Uri.fromFile(it).toString() }
-      PlaybackItem.fromUri(
-        uri = item.uri.toString(),
-        title = item.title,
-        artist = item.artist,
-        mimeType = "audio/*",
-        artworkUri = cachedArt,
-        durationSeconds = (item.durationMs / 1000L).toInt().takeIf { it > 0 },
-      )
+      val intent = Intent(Intent.ACTION_VIEW, song.uri).apply {
+        setClass(context, PlayerActivity::class.java)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        putExtra("internal_launch", true)
+        putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_QUEUE, true)
+        putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_TOKEN, launchToken)
+        putExtra("playlist_index", index)
+        putExtra("launch_source", source)
+        putExtra("media_library_audio", true)
+        putExtra("is_audio", true)
+        putExtra("title", song.title)
+      }
+      MediaUtils.startPlayerActivity(context, intent, isAudio = true)
     }
-    if (MediaUtils.shouldPlayInMiniPlayerOnly(isAudio = true)) {
-      MediaUtils.playInMiniPlayer(context, queueItems, 0)
-      return
-    }
-
-    val launchToken = PreparedPlaybackLaunchStore.stage(
-      items = queueItems,
-      currentIndex = 0,
-      isExplicitQueue = true,
-    )
-
-    val intent = Intent(Intent.ACTION_VIEW, firstSong.uri).apply {
-      setClass(context, PlayerActivity::class.java)
-      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-      putExtra("internal_launch", true)
-      putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_QUEUE, true)
-      putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_TOKEN, launchToken)
-      putExtra("playlist_index", 0)
-      putExtra("launch_source", if (shuffle) "music_shuffle" else "music_play_all")
-      putExtra("media_library_audio", true)
-      putExtra("is_audio", true)
-      putExtra("title", firstSong.title)
-    }
-    MediaUtils.startPlayerActivity(context, intent, isAudio = true)
   }
 
   fun createPlaylist(name: String) {

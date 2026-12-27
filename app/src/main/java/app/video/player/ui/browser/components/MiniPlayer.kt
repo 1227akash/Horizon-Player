@@ -889,9 +889,9 @@ private fun MiniPlayerContent(
         val pillContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.42f)
         val pillBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
         val sendTransportAction: (String) -> Unit = { action ->
-          context.startService(
-            Intent(context, MediaPlaybackService::class.java).setAction(action),
-          )
+          if (!MediaPlaybackService.dispatchMiniTransport(action)) {
+            context.startService(Intent(context, MediaPlaybackService::class.java).setAction(action))
+          }
         }
         val playPauseButton: @Composable () -> Unit = {
           val audioPlayLabel = stringResource(if (isPlaying) R.string.audiobook_pause else R.string.ui_play)

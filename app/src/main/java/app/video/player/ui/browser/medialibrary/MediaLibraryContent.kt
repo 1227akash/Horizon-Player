@@ -1810,6 +1810,7 @@ fun MediaLibraryContent(
                   headerContent = if (!isSearching && pageType == MediaLibraryTabItem.All && pageVideosWithInfo.isNotEmpty()) {
                     {
                       app.video.player.ui.browser.cinematichorizon.DualHorizonHeader(
+                        showHomeFilters = isLockedTab,
                         videosWithInfo = pageVideosWithInfo,
                         recentlyPlayedFilePath = recentlyPlayedFilePath,
                         onPlayMedia = { video, startPos, customQueue ->

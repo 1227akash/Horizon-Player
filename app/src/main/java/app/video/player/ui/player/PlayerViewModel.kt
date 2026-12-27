@@ -4874,21 +4874,29 @@ fun restartFromBeginning() {
 
   // ==================== Playback Control ====================
 
+  private val toggleMutex = Mutex()
+
   fun pauseUnpause() {
     PlaybackCallMonitor.clearPausedByCall()
-    viewModelScope.launch(Dispatchers.IO) {
-      val wasPaused = PlaybackSession.getPropertyBoolean("pause") ?: PlaybackSession.state.value.paused
-      if (wasPaused) {
-        val focusGranted = withContext(Dispatchers.Main) { host?.requestAudioFocus() ?: false }
-        if (!focusGranted) return@launch
-        if (PlaybackSession.state.value.currentItem?.audiobook != null && PlaybackSession.getPropertyBoolean("eof-reached") == true) {
-          AudiobookPlayback.resumeAtEnd()
-          return@launch
+    val item = PlaybackSession.state.value.currentItem?.queueEntryId
+    viewModelScope.launch {
+      toggleMutex.withLock {
+        if (PlaybackSession.state.value.currentItem?.queueEntryId != item) return@withLock
+        withContext(Dispatchers.IO) {
+          val wasPaused = PlaybackSession.getPropertyBoolean("pause") ?: PlaybackSession.state.value.paused
+          if (wasPaused) {
+            val focusGranted = withContext(Dispatchers.Main.immediate) { host?.requestAudioFocus() ?: false }
+            if (!focusGranted) return@withContext
+            if (PlaybackSession.state.value.currentItem?.audiobook != null && PlaybackSession.getPropertyBoolean("eof-reached") == true) {
+              AudiobookPlayback.resumeAtEnd()
+              return@withContext
+            }
+            PlaybackSession.setPropertyBoolean("pause", false)
+          } else {
+            PlaybackSession.setPropertyBoolean("pause", true)
+            withContext(Dispatchers.Main.immediate) { host?.abandonAudioFocus() }
+          }
         }
-        PlaybackSession.setPropertyBoolean("pause", false)
-      } else {
-        PlaybackSession.setPropertyBoolean("pause", true)
-        withContext(Dispatchers.Main) { host?.abandonAudioFocus() }
       }
     }
   }

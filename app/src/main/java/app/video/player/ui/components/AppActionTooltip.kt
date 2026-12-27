@@ -36,6 +36,8 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.remember
+import app.video.player.ui.theme.appPressFeedback
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -141,6 +143,7 @@ fun AppTooltipIconButton(
   interactionSource: MutableInteractionSource? = null,
   content: @Composable () -> Unit,
 ) {
+  val source = interactionSource ?: remember { MutableInteractionSource() }
   AppActionTooltipBox(
     title = tooltipTitle,
     description = tooltipDescription,
@@ -150,11 +153,11 @@ fun AppTooltipIconButton(
   ) {
     IconButton(
       onClick = onClick,
-      modifier = modifier,
+      modifier = if (interactionSource == null) modifier.appPressFeedback(source, enabled, pressedScale = 0.94f) else modifier,
       enabled = enabled,
       colors = colors,
       shapes = shapes,
-      interactionSource = interactionSource,
+      interactionSource = source,
       content = content,
     )
   }
@@ -176,6 +179,7 @@ fun AppTooltipFilledTonalIconButton(
   interactionSource: MutableInteractionSource? = null,
   content: @Composable () -> Unit,
 ) {
+  val source = interactionSource ?: remember { MutableInteractionSource() }
   AppActionTooltipBox(
     title = tooltipTitle,
     description = tooltipDescription,
@@ -185,11 +189,11 @@ fun AppTooltipFilledTonalIconButton(
   ) {
     FilledTonalIconButton(
       onClick = onClick,
-      modifier = modifier,
+      modifier = if (interactionSource == null) modifier.appPressFeedback(source, enabled, pressedScale = 0.94f) else modifier,
       enabled = enabled,
       colors = colors,
       shapes = shapes,
-      interactionSource = interactionSource,
+      interactionSource = source,
       content = content,
     )
   }
@@ -211,6 +215,7 @@ fun AppTooltipFilledIconButton(
   interactionSource: MutableInteractionSource? = null,
   content: @Composable () -> Unit,
 ) {
+  val source = interactionSource ?: remember { MutableInteractionSource() }
   AppActionTooltipBox(
     title = tooltipTitle,
     description = tooltipDescription,
@@ -220,11 +225,11 @@ fun AppTooltipFilledIconButton(
   ) {
     FilledIconButton(
       onClick = onClick,
-      modifier = modifier,
+      modifier = if (interactionSource == null) modifier.appPressFeedback(source, enabled, pressedScale = 0.94f) else modifier,
       enabled = enabled,
       colors = colors,
       shapes = shapes,
-      interactionSource = interactionSource,
+      interactionSource = source,
       content = content,
     )
   }
@@ -246,6 +251,7 @@ fun AppTooltipOutlinedIconButton(
   interactionSource: MutableInteractionSource? = null,
   content: @Composable () -> Unit,
 ) {
+  val source = interactionSource ?: remember { MutableInteractionSource() }
   AppActionTooltipBox(
     title = tooltipTitle,
     description = tooltipDescription,
@@ -255,11 +261,11 @@ fun AppTooltipOutlinedIconButton(
   ) {
     OutlinedIconButton(
       onClick = onClick,
-      modifier = modifier,
+      modifier = if (interactionSource == null) modifier.appPressFeedback(source, enabled, pressedScale = 0.94f) else modifier,
       enabled = enabled,
       colors = colors,
       shapes = shapes,
-      interactionSource = interactionSource,
+      interactionSource = source,
       content = content,
     )
   }
@@ -281,6 +287,7 @@ fun AppTooltipIconToggleButton(
   interactionSource: MutableInteractionSource? = null,
   content: @Composable () -> Unit,
 ) {
+  val source = interactionSource ?: remember { MutableInteractionSource() }
   AppActionTooltipBox(
     title = tooltipTitle,
     description = tooltipDescription,
@@ -291,10 +298,10 @@ fun AppTooltipIconToggleButton(
     IconToggleButton(
       checked = checked,
       onCheckedChange = onCheckedChange,
-      modifier = modifier,
+      modifier = if (interactionSource == null) modifier.appPressFeedback(source, enabled, pressedScale = 0.94f) else modifier,
       enabled = enabled,
       colors = colors,
-      interactionSource = interactionSource,
+      interactionSource = source,
       content = content,
     )
   }

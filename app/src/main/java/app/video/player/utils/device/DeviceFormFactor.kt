@@ -42,7 +42,8 @@ object DeviceFormFactor {
         }
         .maxByOrNull { it.refreshRate }
         ?: return
-    if (bestMode.modeId != currentMode.modeId && bestMode.refreshRate > currentMode.refreshRate + 0.5f) {
+    // Keep the request even when another window temporarily has the display at its peak.
+    if (activity.window.attributes.preferredDisplayModeId != bestMode.modeId) {
       activity.window.attributes =
         activity.window.attributes.apply {
           preferredDisplayModeId = bestMode.modeId

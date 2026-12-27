@@ -2695,8 +2695,8 @@ class PlayerActivity :
 
   private fun applyVideoDisplayRefreshRate() {
     if (isFinishing || isDestroyed) return
-    if (isSessionOrIntentAudioMode() || !isInPictureInPictureMode) {
-      app.video.player.utils.device.DeviceFormFactor.preferLowestDisplayRefreshRate(this)
+    if (!isInPictureInPictureMode && !app.video.player.utils.device.DeviceFormFactor.isTelevision(this)) {
+      app.video.player.utils.device.DeviceFormFactor.preferHighestDisplayRefreshRate(this)
     }
   }
 

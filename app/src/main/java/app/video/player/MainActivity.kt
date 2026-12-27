@@ -382,6 +382,7 @@ open class MainActivity : AppCompatActivity() {
 
   override fun onResume() {
     super.onResume()
+    DeviceFormFactor.preferHighestDisplayRefreshRate(this)
     PermissionRecovery.requestRevoked(this, runtimePermissionLauncher)
     refreshLauncherIcon()
     pipHelper.updatePictureInPictureParams()

@@ -58,6 +58,8 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.ObserverModifierNode
 import androidx.compose.ui.node.SemanticsModifierNode
@@ -146,12 +148,19 @@ class InAppMusicSheetState internal constructor(
     private set
   internal var isContentReady by mutableStateOf(false)
 
+  internal var miniTop by mutableStateOf(Float.NaN)
+  internal var sheetTop by mutableStateOf(0f)
   internal var hostSize by mutableStateOf(Size.Zero)
   internal var reduceMotion = false
 
   /** Vertical distance the full-width player sheet travels between closed and open. */
   private val travel: Float
-    get() = hostSize.height.coerceAtLeast(1f)
+    get() = anchoredTravel(hostSize.height)
+
+  internal fun anchoredTravel(height: Float): Float {
+    val y = miniTop - sheetTop
+    return if (y.isFinite() && y > height * 0.45f && y < height) y else height.coerceAtLeast(1f)
+  }
 
   fun expand(): Boolean {
     if (!isAvailable) return false
@@ -279,8 +288,8 @@ class InAppMusicSheetState internal constructor(
 
 private val SheetSpring = spring(
   dampingRatio = Spring.DampingRatioNoBouncy,
-  stiffness = 320f,
-  visibilityThreshold = 0.001f,
+  stiffness = 440f,
+  visibilityThreshold = 0.002f,
 )
 
 private val SheetTopCornerShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -299,10 +308,12 @@ fun rememberInAppMusicSheetState(): InAppMusicSheetState {
 fun Modifier.inAppMusicSheetMiniSource(state: InAppMusicSheetState?, @Suppress("UNUSED_PARAMETER") shape: Shape): Modifier {
   if (state == null) return this
   return this
+    .onGloballyPositioned { state.miniTop = it.positionInRoot().y }
     .graphicsLayer {
       val progress = state.expansion.coerceIn(0f, 1f)
-      alpha = (1f - progress * 4f).coerceIn(0f, 1f)
-      val scale = 1f - 0.14f * progress
+      val blend = (progress / 0.21f).coerceIn(0f, 1f)
+      alpha = 1f - blend * blend * (3f - 2f * blend)
+      val scale = 1f - 0.055f * blend
       scaleX = scale
       scaleY = scale
     }
@@ -503,7 +514,10 @@ fun InAppMusicPlayerSheet(
     modifier =
       modifier
         .fillMaxSize()
-        .onPlaced { state.hostSize = it.size.toSize() }
+        .onGloballyPositioned {
+          state.sheetTop = it.positionInRoot().y
+          state.hostSize = it.size.toSize()
+        }
         .layout { measurable, constraints ->
           val placeable = measurable.measure(constraints)
           layout(placeable.width, placeable.height) {
@@ -529,8 +543,11 @@ fun InAppMusicPlayerSheet(
           .fillMaxSize()
           .graphicsLayer {
             val fraction = state.expansion.coerceIn(0f, 1f)
-            translationY = size.height * (1f - fraction)
-            alpha = if (fraction <= 0f) 0f else 1f
+            // Land at the measured mini player, including navigation and gesture insets.
+            translationY = state.anchoredTravel(size.height) * (1f - fraction)
+            val blend = (fraction / 0.21f).coerceIn(0f, 1f)
+            alpha = blend * blend * (3f - 2f * blend)
+            scaleX = 0.94f + 0.06f * fraction
             if (fraction >= 1f) {
               shape = RectangleShape
               clip = false
