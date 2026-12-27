@@ -2,6 +2,12 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
+## 1.6.1
+
+### ⚡ Playback Responsiveness & Media Extractor Plugin
+- **Faster Playback Start:** Reduced initial `demuxer-readahead-secs` from `10` to `4` and set `cache-pause-wait` to `0.5` in `MPVView` to lower initial playback buffering delay.
+- **yt-dlp + FFmpeg Routing Fix:** Restored `BuildConfig.ENABLE_YTDLP = false` so `.m3u8`/`.mpd` downloads do not route to the removed built-in stub; full `yt-dlp` + `FFmpeg` support is provided via the companion **Media Extractor Plugin** (`video.music.player.mediaplugin`).
+
 ## 1.6.0
 
 ### 🌐 uBlock-Style Ad Blocker, Mini-Browser & Queue Controls
