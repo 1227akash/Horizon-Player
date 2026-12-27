@@ -290,14 +290,14 @@ enum class AppTheme(
   ),
   HoloOpal(
     titleRes = R.string.theme_holo_opal,
-    primaryLight = Color(0xFF7E22CE),
-    primaryDark = Color(0xFFA855F7),
-    secondaryLight = Color(0xFF0284C7),
-    secondaryDark = Color(0xFF38BDF8),
-    tertiaryLight = Color(0xFFC026D3),
-    tertiaryDark = Color(0xFFE879F9),
-    backgroundLight = Color(0xFFFAF5FF),
-    backgroundDark = Color(0xFF090714),
+    primaryLight = Color(0xFF4A5876),
+    primaryDark = Color(0xFFC7D2FE),
+    secondaryLight = Color(0xFF5D6B8E),
+    secondaryDark = Color(0xFF4A5876),
+    tertiaryLight = Color(0xFF7B5EA7),
+    tertiaryDark = Color(0xFFDFC5FF),
+    backgroundLight = Color(0xFFF6F7FB),
+    backgroundDark = Color(0xFF07080B),
   ),
   SolarAmber(
     titleRes = R.string.theme_solar_amber,
@@ -801,18 +801,22 @@ enum class AppTheme(
    */
   fun getAmoledColorScheme(): ColorScheme =
     getDarkColorScheme().copy(
-      background = Color.Black,
-      surface = Color.Black,
-      surfaceVariant = primaryDark.copy(alpha = 0.08f).compositeOver(Color(0xFF1A1A1A)),
-      // Consistent lifted surface for settings and connected controls in AMOLED;
-      // only the page background and lowest level stay pure black.
-      surfaceContainer = primaryDark.copy(alpha = 0.05f).compositeOver(Color(0xFF151515)),
-      surfaceContainerLow = primaryDark.copy(alpha = 0.05f).compositeOver(Color(0xFF151515)),
-      surfaceContainerLowest = Color.Black,
-      surfaceContainerHigh = primaryDark.copy(alpha = 0.05f).compositeOver(Color(0xFF151515)),
-      surfaceContainerHighest = primaryDark.copy(alpha = 0.08f).compositeOver(Color(0xFF1F1F1F)),
-      surfaceDim = Color.Black,
-      surfaceBright = primaryDark.copy(alpha = 0.06f).compositeOver(Color(0xFF2A2A2A)),
+      background = Color(0xFF07080B),
+      surface = Color(0xFF07080B),
+      surfaceVariant = primaryDark.copy(alpha = 0.08f).compositeOver(Color(0xFF171A24)),
+      // Obsidian elevated card tone for grouped settings, songs, and floating pills.
+      surfaceContainer = Color(0xFF111319),
+      surfaceContainerLow = Color(0xFF111319),
+      surfaceContainerLowest = Color(0xFF07080B),
+      surfaceContainerHigh = Color(0xFF161922),
+      surfaceContainerHighest = Color(0xFF1B1F2B),
+      surfaceDim = Color(0xFF07080B),
+      surfaceBright = Color(0xFF222736),
+      secondaryContainer = Color(0xFF4A5876),
+      onSecondaryContainer = Color(0xFFF4F6FA),
+      tertiaryContainer = Color(0xFFDFC5FF).copy(alpha = 0.22f).compositeOver(Color(0xFF111319)),
+      onTertiaryContainer = Color(0xFFDFC5FF),
+      outlineVariant = Color.White.copy(alpha = 0.09f),
     )
 }
 

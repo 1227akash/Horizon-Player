@@ -891,9 +891,8 @@ private fun MiniPlayerContent(
           val audioPlayLabel = stringResource(if (isPlaying) R.string.audiobook_pause else R.string.ui_play)
           val buttonSize = if (isTablet) 48.dp else 46.dp
           val ringSize = if (isTablet) 44.dp else 42.dp
-          val centerBg =
-            if (isTablet) progressColor.copy(alpha = if (isPlaying) 0.20f else 0.12f)
-            else ringFillBg
+          val centerBg = MaterialTheme.colorScheme.primary
+          val iconTint = MaterialTheme.colorScheme.onPrimary
           AppTooltipIconButton(
             tooltipTitle = audioPlayLabel,
             tooltipDescription = if (isPlaying) "Pause audio playback" else "Resume audio playback",
@@ -909,11 +908,11 @@ private fun MiniPlayerContent(
                 .clip(CircleShape)
                 .background(centerBg)
                 .drawBehind {
-                  val strokePx = (if (isTablet) 2.8.dp else 2.6.dp).toPx()
+                  val strokePx = (if (isTablet) 2.4.dp else 2.2.dp).toPx()
                   val inset = strokePx / 2f
                   val arcSize = Size(size.width - strokePx, size.height - strokePx)
                   drawArc(
-                    color = ringTrackColor,
+                    color = iconTint.copy(alpha = 0.16f),
                     startAngle = 0f,
                     sweepAngle = 360f,
                     useCenter = false,
@@ -924,7 +923,7 @@ private fun MiniPlayerContent(
                   val fraction = progressFraction()
                   if (fraction > 0f) {
                     drawArc(
-                      color = progressColor,
+                      color = iconTint.copy(alpha = 0.55f),
                       startAngle = -90f,
                       sweepAngle = 360f * fraction,
                       useCenter = false,
@@ -939,8 +938,8 @@ private fun MiniPlayerContent(
               AnimatedIcon(
                 imageVector = if (isPlaying) Icons.RoundedFilled.Pause else Icons.RoundedFilled.PlayArrow,
                 contentDescription = audioPlayLabel,
-                tint = progressColor,
-                modifier = Modifier.size(if (isTablet) 24.dp else 23.dp),
+                tint = iconTint,
+                modifier = Modifier.size(if (isTablet) 23.dp else 22.dp),
                 reduceMotion = reduceMotion,
               )
             }

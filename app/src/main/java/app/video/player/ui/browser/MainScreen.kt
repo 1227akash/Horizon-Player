@@ -1109,7 +1109,7 @@ internal fun ExpressivePillNavigationBar(
   val borderScale = rememberSurfaceBorderScale()
   val isSatin = interfaceStyle == SurfaceInterfaceStyle.FrostedSatin
   val usesBlur = interfaceStyle.usesBlurBackdrop
-  val isAmoledBlack = MaterialTheme.colorScheme.background == Color.Black
+  val isAmoledBlack = MaterialTheme.colorScheme.background == Color.Black || MaterialTheme.colorScheme.background == Color(0xFF07080B)
   val canRealFullDockedBlur =
     usesBlur && ((liquidGlassEnabled && kyantBackdrop != null) ||
       (!liquidGlassEnabled && hazeBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S))
@@ -1121,7 +1121,7 @@ internal fun ExpressivePillNavigationBar(
         alpha = if (wallpaperActive) 0.50f else if (isDarkTheme) 0.68f else 0.80f,
       )
     wallpaperActive -> Color.Black.copy(alpha = if (canRealFullDockedBlur) 0.24f else 0.42f)
-    isAmoledBlack -> Color(0xFF14171E).copy(alpha = if (canRealFullDockedBlur) 0.52f else 0.84f)
+    isAmoledBlack -> Color(0xFF0E1016).copy(alpha = if (canRealFullDockedBlur) 0.62f else 0.88f)
     isDarkTheme -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealFullDockedBlur) 0.56f else 0.86f)
     else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealFullDockedBlur) 0.68f else 0.88f)
   }

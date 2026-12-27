@@ -2,6 +2,13 @@
 
 These notes are written in plain English and focus on what changed for real use.
 
+## 1.6.2
+
+### 🎨 Obsidian Glass Redesign (LastWave-Inspired)
+- **Obsidian + Periwinkle + Soft Lilac Theme:** Updated default theme (`HoloOpal`) and AMOLED color scheme tokens to deep obsidian (`#07080B`), elevated dark cards (`#111319`), raised pills/chips (`#1B1F2B`), soft periwinkle primary CTAs (`#C7D2FE`), muted slate-blue active pills (`#4A5876`), and soft lilac secondary accents (`#DFC5FF`).
+- **Curved Frosted Top & Bottom Bars:** Refined `BrowserTopBar` (`28dp` curved bottom corners) and `MainScreen` floating bottom dock with cohesive obsidian frosted translucency (`#0E1016` / `#0B0D12`).
+- **Mini-Player & Settings Polish:** Updated the audio Mini-Player Play/Pause control to a solid periwinkle circular button with subtle progress ring, and rounded Settings card icon tiles to `44dp` / `14dp` corners. The **Now Playing** screen remains unchanged as requested.
+
 ## 1.6.1
 
 ### ⚡ Playback Responsiveness & Media Extractor Plugin

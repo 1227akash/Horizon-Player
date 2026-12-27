@@ -947,8 +947,8 @@ private fun AuroraHubTile(
       ) {
         Box(
           modifier = Modifier
-            .size(42.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .size(44.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(
               Brush.linearGradient(iconGradient.map { it.copy(alpha = 0.28f) }),
             ),
@@ -1095,8 +1095,8 @@ private fun EngineSpotlightBanner(
     ) {
       Box(
         modifier = Modifier
-          .size(40.dp)
-          .clip(RoundedCornerShape(12.dp))
+          .size(44.dp)
+          .clip(RoundedCornerShape(14.dp))
           .background(colorScheme.primary.copy(alpha = 0.16f)),
         contentAlignment = Alignment.Center,
       ) {

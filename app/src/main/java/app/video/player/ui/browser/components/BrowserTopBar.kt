@@ -402,7 +402,7 @@ fun ProvideBrowserTopBarBackdrop(
  */
 @Composable
 internal fun Modifier.fullDockedTopBarSurface(
-  bottomCornerRadius: Dp = 24.dp,
+  bottomCornerRadius: Dp = 28.dp,
 ): Modifier {
   val shape = RoundedCornerShape(
     topStart = 0.dp,
@@ -422,7 +422,7 @@ internal fun Modifier.fullDockedTopBarSurface(
   val usesBlur = interfaceStyle.usesBlurBackdrop
   val reducedMotion = AppMotion.shouldReduceMotion() || isSatin
   val isDark = rememberSurfaceIsDark()
-  val isAmoledBlack = MaterialTheme.colorScheme.background == Color.Black
+  val isAmoledBlack = MaterialTheme.colorScheme.background == Color.Black || MaterialTheme.colorScheme.background == Color(0xFF07080B)
   val preferences = koinInject<AppearancePreferences>()
   val navGlowPref by preferences.navigationBarGlow.collectAsState()
   val primaryColor = MaterialTheme.colorScheme.primary
@@ -440,13 +440,13 @@ internal fun Modifier.fullDockedTopBarSurface(
         alpha = if (wallpaperActive) 0.50f else if (isDark) 0.68f else 0.80f,
       )
     wallpaperActive -> Color.Black.copy(alpha = if (canRealBlur) 0.24f else 0.42f)
-    isAmoledBlack -> Color(0xFF14171E).copy(alpha = if (canRealBlur) 0.52f else 0.84f)
+    isAmoledBlack -> Color(0xFF0E1016).copy(alpha = if (canRealBlur) 0.62f else 0.88f)
     isDark -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealBlur) 0.56f else 0.86f)
     else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealBlur) 0.68f else 0.88f)
   }
   val blurFallbackBg = when {
     wallpaperActive -> Color.Transparent
-    isDark -> Color(0xFF0D0F14).copy(alpha = if (isSatin) 0.80f else 0.68f)
+    isDark -> Color(0xFF0B0D12).copy(alpha = if (isSatin) 0.80f else 0.72f)
     else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (isSatin) 0.86f else 0.78f)
   }
   val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
@@ -583,7 +583,7 @@ internal fun Modifier.subCategoryGlassSurface(
   val usesBlur = interfaceStyle.usesBlurBackdrop
   val reducedMotion = AppMotion.shouldReduceMotion() || isSatin
   val isDark = rememberSurfaceIsDark()
-  val isAmoledBlack = MaterialTheme.colorScheme.background == Color.Black
+  val isAmoledBlack = MaterialTheme.colorScheme.background == Color.Black || MaterialTheme.colorScheme.background == Color(0xFF07080B)
 
   val canRealBlur =
     usesBlur && ((glassActive && sceneBackdrop != null) ||
@@ -596,13 +596,13 @@ internal fun Modifier.subCategoryGlassSurface(
         alpha = if (wallpaperActive) 0.50f else if (isDark) 0.68f else 0.80f,
       )
     wallpaperActive -> Color.Black.copy(alpha = if (canRealBlur) 0.24f else 0.42f)
-    isAmoledBlack -> Color(0xFF14171E).copy(alpha = if (canRealBlur) 0.50f else 0.84f)
+    isAmoledBlack -> Color(0xFF0E1016).copy(alpha = if (canRealBlur) 0.60f else 0.88f)
     isDark -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealBlur) 0.52f else 0.86f)
     else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (canRealBlur) 0.64f else 0.88f)
   }
   val blurFallbackBg = when {
     wallpaperActive -> Color.Transparent
-    isDark -> Color(0xFF0D0F14).copy(alpha = if (isSatin) 0.80f else 0.64f)
+    isDark -> Color(0xFF0B0D12).copy(alpha = if (isSatin) 0.80f else 0.68f)
     else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (isSatin) 0.86f else 0.76f)
   }
   val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
